@@ -46,7 +46,7 @@ trap cleanup EXIT INT TERM HUP
 
 stop_network_wifi
 
-miracle-wifid >/dev/null 2>&1 &
+miracle-wifid >/tmp/miracle-wifid.log 2>&1 &
 WIFID_PID=$!
 
 for _ in $(seq 1 50); do
@@ -62,7 +62,7 @@ echo "[*] Miracast sink ready. Enable 'DeX' on your Samsung phone and select thi
 
 EXPECT_SCRIPT='
 log_user 0
-set timeout 2
+set timeout 3
 spawn miracle-sinkctl --scale 1280x720 --uibc
 expect {
     -re {\[ADD\]\s+Link:\s*([0-9]+)} {
@@ -73,11 +73,12 @@ expect {
         send "run 3\r"
     }
 }
-interact
+set timeout -1
+expect eof
 '
 
 if command -v xvfb-run >/dev/null 2>&1; then
-    WAYLAND_DISPLAY="" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x720x24" expect -c "$EXPECT_SCRIPT" >/dev/null 2>&1
+    WAYLAND_DISPLAY="" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x720x24" expect -c "$EXPECT_SCRIPT" >/tmp/dex-mirror.log 2>&1
 else
-    expect -c "$EXPECT_SCRIPT" >/dev/null 2>&1
+    expect -c "$EXPECT_SCRIPT" >/tmp/dex-mirror.log 2>&1
 fi
