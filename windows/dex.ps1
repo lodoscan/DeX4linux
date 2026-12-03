@@ -45,14 +45,14 @@ while (-not $displayId) {
     if (-not $displayId) { Start-Sleep -Milliseconds 750 }
 }
 
-Start-Sleep -Milliseconds 800
+Start-Sleep -Milliseconds 1500
 Get-Process | Where-Object { $_.ProcessName -match "Receiver\vert{}Connect" -and $_.MainWindowHandle -ne 0 } | ForEach-Object {
     [Win32Window]::ShowWindowAsync($_.MainWindowHandle, 6) | Out-Null
 }
 
 $helpOut = (scrcpy --help 2>&1) -join "`n"
 $argsList = @("-s", $device, "--display-id=$displayId")
-if ($helpOut -match "--video-codec") { $argsList += @("--video-codec=h265", "--video-bit-rate=16M") }
+if ($helpOut -match "--video-codec") { $argsList += @("--video-codec=h264", "--video-bit-rate=16M") }
 if ($helpOut -match "--stay-awake") { $argsList += "--stay-awake" }
 if ($helpOut -match "--window-title") { $argsList += "--window-title=Samsung DeX" }
 
