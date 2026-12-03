@@ -1,55 +1,70 @@
 # DeX4linux
 
-A lightweight Bash wrapper for Arch Linux that spoofs a Miracast sink via `miraclecast` to trigger Samsung DeX mode, minimizes the GStreamer window, and attaches `scrcpy` to secondary display `2` for low-latency rendering and keyboard/mouse input.
+Cross-platform **Samsung DeX** launcher for **Linux (all distributions)** and **Windows 11**. It triggers Samsung DeX mode via Miracast, hides the laggy Miracast video window, and renders the DeX desktop (`--display-id=2`) over `scrcpy` with full keyboard and mouse support.
 
-## Dependencies
-- `scrcpy`
-- `android-tools` (`adb`)
-- `miraclecast`
-- `expect`
-- `xdotool`
+---
 
-## Files
-- `bin/dex` — Terminal-detecting launcher that runs `dex-mirror` and `dex-cast`
-- `bin/dex-mirror` — Starts `miracle-wifid` and `miracle-sinkctl` (temporarily stops `NetworkManager`)
-- `bin/dex-cast` — Minimizes `gstplayer` and launches `scrcpy` on `--display-id=2`
-- `desktop/dex.desktop` & `desktop/dex.svg` — Application menu entry and icon
+## Linux Installation (All Distros: Arch, Ubuntu/Debian, Fedora, openSUSE, Void, Alpine)
+
+### Automatic Install
+```bash
+git clone [https://github.com/lodoscan/DeX4linux.git](https://github.com/lodoscan/DeX4linux.git)
+cd DeX4linux
+chmod +x install.sh
+./install.sh
+```
+*Supports both **X11** (`xdotool`/`wmctrl`) and **Wayland** (`kdotool`/`hyprctl`/`swaymsg`), plus `systemd`, `OpenRC`, and `runit`.*
+
+### Usage on Linux
+1. Connect your Samsung phone via USB or Wireless ADB (`adb devices`).
+2. Run `dex` in terminal or launch **Dex** from your application menu.
+3. On your Samsung phone, open Quick Settings → tap **DeX** → select your PC.
+
+---
+
+## Windows 11 Installation & Usage
+
+Windows 11 includes a built-in Miracast receiver (*Wireless Display*), so no third-party Miracast daemon is needed.
+
+### 1. Setup (One-Time)
+Open **PowerShell as Administrator** inside the `windows\` folder and run:
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+.\install.ps1
+```
+*(Or manually install `scrcpy` via `winget install Genymobile.scrcpy` and enable **Settings → System → Optional features → Wireless Display**).*
+
+### 2. Usage on Windows 11
+1. Connect your Samsung phone via USB or Wireless ADB (`adb connect <IP>:<PORT>`).
+2. Double-click `windows\dex.bat`.
+3. On your Samsung phone, open Quick Settings → tap **DeX** → select your PC.
+4. Once DeX activates, `dex.ps1` minimizes the Windows Wireless Display window and opens `scrcpy` on Display 2.
 
 ---
 
 ## Configuración 100 % Inalámbrica (Miracast + Wireless ADB)
 
-Para usar **DeX4linux** sin cables, el teléfono debe conectarse por **Miracast** (para activar el modo DeX) y por **Depuración inalámbrica ADB** (para transmitir imagen, teclado y ratón con baja latencia mediante `scrcpy`).
+Para usar **DeX4linux** sin cables, el teléfono debe conectarse por **Miracast** (para activar DeX) y por **Depuración inalámbrica ADB** (para `scrcpy`).
 
-### Requisitos de red en el PC
-Dado que `miracle-wifid` toma el control exclusivo de una interfaz Wi-Fi para crear el enlace Wi-Fi Direct, necesitas una de estas configuraciones:
-- **PC conectado por cable Ethernet** al router y tarjeta Wi-Fi libre para Miracast *(recomendado)*.
-- **Dos tarjetas Wi-Fi** en el PC (una conectada al router y otra libre para Miracast).
+### Requisitos de red en Linux
+`miracle-wifid` necesita controlar una interfaz Wi-Fi en exclusiva para crear el enlace Wi-Fi Direct:
+- **PC por Ethernet + tarjeta Wi-Fi libre** *(recomendado — `dex-mirror` libera solo la interfaz Wi-Fi sin cortar Ethernet)*.
+- **Dos tarjetas Wi-Fi** en el PC.
 
-> **Nota si usas Ethernet:** Por defecto, `bin/dex-mirror` ejecuta `systemctl stop NetworkManager`, lo cual desconecta también el cable Ethernet. Para evitarlo, edita `bin/dex-mirror` y reemplaza `systemctl stop NetworkManager` por `nmcli device set wlan0 managed no` (cambiando `wlan0` por tu interfaz Wi-Fi) y `systemctl start NetworkManager` por `nmcli device set wlan0 managed yes`.
+### Paso 1: Activar Depuración Inalámbrica en el Samsung
+1. **Ajustes → Acerca del teléfono → Información de software** → pulsa 7 veces **Número de compilación**.
+2. **Ajustes → Opciones de desarrollador** → activa **Depuración inalámbrica** y entra en su menú.
 
-### Paso 1: Activar la Depuración Inalámbrica en el Samsung
-1. Abre **Ajustes > Acerca del teléfono > Información de software** y pulsa 7 veces sobre **Número de compilación**.
-2. Entra en **Ajustes > Opciones de desarrollador**.
-3. Activa **Depuración inalámbrica** (y marca *Permitir siempre en esta red*).
-4. Toca dentro del texto **Depuración inalámbrica** para abrir su menú.
-
-### Paso 2: Emparejar y conectar ADB en Arch Linux
-1. En el menú de **Depuración inalámbrica** del teléfono, pulsa **Emparejar dispositivo con código de emparejamiento**.
-2. En tu PC, ejecuta el comando con la IP, puerto y código que muestra el teléfono (solo necesario la primera vez):
+### Paso 2: Emparejar y conectar ADB desde el PC
+1. En el teléfono pulsa **Emparejar dispositivo con código de emparejamiento** y ejecuta en el PC (solo la primera vez):
    ```bash
    adb pair <IP>:<PUERTO_EMPAREJAMIENTO>
    ```
-3. Una vez emparejado, mira la **Dirección IP y puerto** principal en la pantalla de *Depuración inalámbrica* del teléfono (el puerto cambia respecto al anterior) y conecta:
+2. Conecta usando el puerto principal que muestra la pantalla de *Depuración inalámbrica*:
    ```bash
    adb connect <IP>:<PUERTO_CONEXION>
-   ```
-4. Verifica que el teléfono aparezca listado como `device`:
-   ```bash
    adb devices
    ```
 
 ### Paso 3: Iniciar DeX inalámbrico
-1. Abre **Dex** desde tu menú de aplicaciones o ejecuta `dex` en la terminal.
-2. En tu teléfono Samsung, baja el panel de ajustes rápidos, pulsa **DeX** y selecciona tu PC.
-3. `dex-cast` minimizará automáticamente la ventana de Miracast y abrirá `scrcpy` con tu escritorio DeX de forma inalámbrica.
+Ejecuta `dex` (Linux) o `windows\dex.bat` (Windows 11) y activa **DeX** desde los ajustes rápidos de tu teléfono.

@@ -4,23 +4,49 @@ if [ "$EUID" -ne 0 ]; then
     exec sudo -E "$0" "$@"
 fi
 
+WIFI_IF=$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')
+NM_MANAGED_CHANGED=0
+
+stop_network_wifi() {
+    if command -v nmcli >/dev/null 2>&1 && [ -n "$WIFI_IF" ] && systemctl is-active --quiet NetworkManager 2>/dev/null; then
+        echo "[*] Releasing Wi-Fi interface ($WIFI_IF) from NetworkManager (keeping Ethernet active)..."
+        nmcli device set "$WIFI_IF" managed no 2>/dev/null && NM_MANAGED_CHANGED=1
+    elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager; then
+        echo "[*] Temporarily stopping NetworkManager..."
+        systemctl stop NetworkManager
+    elif command -v rc-service >/dev/null 2>&1; then
+        rc-service NetworkManager stop 2>/dev/null || true
+    elif command -v sv >/dev/null 2>&1; then
+        sv down NetworkManager 2>/dev/null || true
+    fi
+    pkill wpa_supplicant 2>/dev/null || true
+}
+
 cleanup() {
-    echo -e "\n\n[*] Stopping Dex and restoring Wi-Fi connections..."
-    pkill -9 -f miracle-sinkctl 2>/dev/null
-    pkill -9 -f miracle-wifid 2>/dev/null
-    systemctl start NetworkManager
+    echo -e "\n\n[*] Stopping DeX and restoring Wi-Fi..."
+    pkill -9 -f miracle-sinkctl 2>/dev/null || true
+    pkill -9 -f miracle-wifid 2>/dev/null || true
+
+    if [ "$NM_MANAGED_CHANGED" -eq 1 ] && [ -n "$WIFI_IF" ]; then
+        nmcli device set "$WIFI_IF" managed yes 2>/dev/null || true
+    elif command -v systemctl >/dev/null 2>&1; then
+        systemctl start NetworkManager 2>/dev/null || true
+    elif command -v rc-service >/dev/null 2>&1; then
+        rc-service NetworkManager start 2>/dev/null || true
+    elif command -v sv >/dev/null 2>&1; then
+        sv up NetworkManager 2>/dev/null || true
+    fi
+
     echo "[*] Wi-Fi restored! Exiting."
     sleep 2
 }
 trap cleanup EXIT INT TERM HUP
 
 echo "==============================================="
-echo "    Dex Mirror (720p + Native Mouse/Keyboard)   "
+echo "    Dex Mirror (720p + Native Mouse/Keyboard)  "
 echo "==============================================="
-echo "[*] Temporarily stopping NetworkManager..."
-systemctl stop NetworkManager
 
-pkill wpa_supplicant 2>/dev/null
+stop_network_wifi
 
 echo "[*] Starting Miraclecast Daemon..."
 miracle-wifid &
@@ -29,8 +55,6 @@ sleep 3
 echo "---------------------------------------------------------"
 echo "[*] READY! Advertising your PC as a Monitor."
 echo "[*] -> Turn on 'DeX' on your phone and select this PC."
-echo "[*] -> The other terminal will detect the connection and"
-echo "[*]    launch scrcpy automatically — no action needed there."
 echo "[*] -> Close this window when finished to restore Wi-Fi."
 echo "---------------------------------------------------------"
 
