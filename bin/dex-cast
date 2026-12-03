@@ -72,9 +72,7 @@ build_scrcpy_args() {
 
 
     if echo "$help_out" | grep -q -- '--video-codec'; then
-        SCRCPY_ARGS+=("--video-codec=h264" "--video-bit-rate=16M")
     elif echo "$help_out" | grep -q -- '--bit-rate'; then
-        SCRCPY_ARGS+=("--bit-rate=16M")
     fi
 
     echo "$help_out" | grep -q -- '--stay-awake' && SCRCPY_ARGS+=("--stay-awake")
@@ -113,7 +111,7 @@ done < <(
 
 build_scrcpy_args "$DISPLAY_ID"
 echo "[+] DeX active on Display $DISPLAY_ID — launching scrcpy (${SCRCPY_ARGS[*]})..."
-scrcpy "${SCRCPY_ARGS[@]}" &
+LIBVA_DRIVER_NAME=none scrcpy "${SCRCPY_ARGS[@]}" &
 SCRCPY_PID=$!
 
 (
