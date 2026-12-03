@@ -1,4 +1,4 @@
-# Dex — Wireless Samsung DeX Launcher for Linux
+# DeX4linux
 
 A lightweight Bash wrapper for Arch Linux that spoofs a Miracast sink via `miraclecast` to trigger Samsung DeX mode, minimizes the GStreamer window, and attaches `scrcpy` to secondary display `2` for low-latency rendering and keyboard/mouse input.
 
