@@ -31,16 +31,16 @@ list_external_displays() {
             sub(/.*mDisplayId=/, "", s)
             sub(/[^0-9].*/, "", s)
             cur_id = s
-            is_internal = 0
         }
-        /type INTERNAL/ {
-            is_internal = 1
-        }
-        /DisplayDeviceInfo/ {
-            if (cur_id != "" && !is_internal && index($0, "type INTERNAL") == 0) {
-                print cur_id
-                cur_id = ""
+        /DisplayInfo\{/ {
+            id = cur_id
+            if (match($0, /displayId [1-9][0-9]*/)) {
+                id = substr($0, RSTART + 10, RLENGTH - 10)
             }
+            if (id != "" && id != "0" && index($0, "type INTERNAL") == 0 && index($0, "state OFF") == 0) {
+                print id
+            }
+            cur_id = ""
         }
     ' | sort -u
 }

@@ -27,8 +27,11 @@ Write-Host "[*] Waiting for Samsung DeX connection..."
 
 function Get-DexDisplayId {
     $displays = adb -s $device shell dumpsys display 2>$null
-    $match = [regex]::Match(($displays -join "`n"), 'mDisplayId=([1-9][0-9]*)')
-    if ($match.Success) { return$match.Groups[1].Value }
+    foreach ($line in $displays) {
+        if ($line -match 'DisplayInfo\{.*displayId\s+([1-9][0-9]*)' -and $line -notmatch 'type INTERNAL' -and $line -notmatch 'state OFF') {
+            return $Matches[1]
+        }
+    }
     return $null
 }
 
