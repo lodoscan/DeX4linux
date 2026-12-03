@@ -23,8 +23,22 @@ fi
 
 echo "[*] ADB device connected: $DEVICE"
 
-detect_dex_display() {
-    adb -s "$DEVICE" shell dumpsys display 2>/dev/null | grep -oE 'mDisplayId=[1-9][0-9]*' | head -n1 | cut -d= -f2
+list_active_displays() {
+    scrcpy -s "$DEVICE" --list-displays 2>&1 | grep -oE -- '--display-id=[0-9]+' | cut -d= -f2
+}
+
+BASELINE_DISPLAYS=$(list_active_displays)
+
+detect_new_dex_display() {
+    local current id
+    current=$(list_active_displays)
+    for id in $current; do
+        [ "$id" = "0" ] && continue
+        if ! echo "$BASELINE_DISPLAYS" | grep -qx "$id"; then
+            echo "$id"
+            return
+        fi
+    done
 }
 
 build_scrcpy_args() {
@@ -54,63 +68,54 @@ build_scrcpy_args() {
 }
 
 echo "[*] Waiting for Samsung DeX connection (event-driven)..."
-DISPLAY_ID=$(detect_dex_display)
+DISPLAY_ID=""
+adb -s "$DEVICE" logcat -c 2>/dev/null || true
 
-if [ -z "$DISPLAY_ID" ]; then
-    adb -s "$DEVICE" logcat -c 2>/dev/null || true
-    while IFS= read -r line; do
-        if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
-            echo "[!] ADB connection lost while waiting for DeX."
-            exit 1
-        fi
-        case "$line" in
-            *"Display added"*|*"mDisplayId="*|*"Presentation"*|*"WifiDisplay"*)
-                DISPLAY_ID=$(detect_dex_display)
-                if [ -n "$DISPLAY_ID" ]; then
-                    sleep 0.5
-                    DISPLAY_ID=$(detect_dex_display)
-                    [ -n "$DISPLAY_ID" ] && break
-                fi
-                ;;
-        esac
-    done < <(
-        (
-            adb -s "$DEVICE" logcat -v tag -s DisplayManagerService:I WifiDisplayController:I 2>/dev/null &
-            LP=$!
-            while kill -0 "$LP" 2>/dev/null; do
-                echo "POLL_TICK"
-                sleep 1.5
-            done
-        )
+while IFS= read -r line; do
+    if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
+        echo "[!] ADB connection lost while waiting for DeX."
+        exit 1
+    fi
+    case "$line" in
+        *"Display"*|*"WifiDisplay"*|*"POLL_TICK"*)
+            DISPLAY_ID=$(detect_new_dex_display)
+            if [ -n "$DISPLAY_ID" ]; then
+                sleep 0.5
+                DISPLAY_ID=$(detect_new_dex_display)
+                [ -n "$DISPLAY_ID" ] && break
+            fi
+            ;;
+    esac
+done < <(
+    (
+        adb -s "$DEVICE" logcat -T 1 -v tag -s DisplayManagerService:I WifiDisplayController:I 2>/dev/null &
+        LP=$!
+        while kill -0 "$LP" 2>/dev/null; do
+            echo "POLL_TICK"
+            sleep 1.5
+        done
     )
-fi
+)
 
 build_scrcpy_args "$DISPLAY_ID"
 echo "[+] DeX active on Display $DISPLAY_ID — launching scrcpy (${SCRCPY_ARGS[*]})..."
 scrcpy "${SCRCPY_ARGS[@]}" &
 SCRCPY_PID=$!
 
-# Event-driven disconnect watchdog: closes scrcpy immediately when DeX drops
 (
-    adb -s "$DEVICE" logcat -c 2>/dev/null || true
-    adb -s "$DEVICE" logcat -v tag -s DisplayManagerService:I WifiDisplayController:I 2>/dev/null &
-    LP=$!
     while kill -0 "$SCRCPY_PID" 2>/dev/null; do
         if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
             echo "[!] ADB connection lost. Closing scrcpy..."
-            kill "$LP" 2>/dev/null || true
             cleanup
             exit 0
         fi
-        if [ -z "$(detect_dex_display)" ]; then
+        if ! list_active_displays | grep -qx "$DISPLAY_ID"; then
             echo "[*] Samsung DeX disconnected. Closing scrcpy..."
-            kill "$LP" 2>/dev/null || true
             cleanup
             exit 0
         fi
         sleep 1
     done
-    kill "$LP" 2>/dev/null || true
 ) &
 LOGCAT_PID=$!
 
