@@ -26,6 +26,7 @@ cleanup() {
     echo -e "\n\n[*] Stopping DeX and restoring Wi-Fi..."
     pkill -9 -f miracle-sinkctl 2>/dev/null || true
     pkill -9 -f miracle-wifid 2>/dev/null || true
+    pkill -9 -f gstplayer 2>/dev/null || true
 
     if [ "$NM_MANAGED_CHANGED" -eq 1 ] && [ -n "$WIFI_IF" ]; then
         nmcli device set "$WIFI_IF" managed yes 2>/dev/null || true
@@ -43,7 +44,7 @@ cleanup() {
 trap cleanup EXIT INT TERM HUP
 
 echo "==============================================="
-echo "    Dex Mirror (720p + Native Mouse/Keyboard)  "
+echo "    Dex Mirror (Headless Miracast Receiver)    "
 echo "==============================================="
 
 stop_network_wifi
@@ -53,14 +54,24 @@ miracle-wifid &
 sleep 3
 
 echo "---------------------------------------------------------"
-echo "[*] READY! Advertising your PC as a Monitor."
+echo "[*] READY! Advertising your PC as a Monitor (hidden window)."
 echo "[*] -> Turn on 'DeX' on your phone and select this PC."
 echo "[*] -> Close this window when finished to restore Wi-Fi."
 echo "---------------------------------------------------------"
 
-expect -c '
+if command -v xvfb-run >/dev/null 2>&1; then
+    WAYLAND_DISPLAY="" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x720x24" expect -c '
 spawn miracle-sinkctl --scale 1280x720 --uibc
 sleep 1
 send "run 3\r"
 interact
 '
+else
+    echo "[!] xvfb-run not found — Miracast window will open visibly."
+    expect -c '
+spawn miracle-sinkctl --scale 1280x720 --uibc
+sleep 1
+send "run 3\r"
+interact
+'
+fi

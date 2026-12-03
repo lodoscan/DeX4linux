@@ -8,7 +8,7 @@ echo "==============================================="
 install_packages() {
     if command -v pacman >/dev/null 2>&1; then
         echo "[*] Detected Arch-based distro (pacman)..."
-        sudo pacman -S --needed --noconfirm scrcpy android-tools expect iw xdotool
+        sudo pacman -S --needed --noconfirm scrcpy android-tools expect iw xdotool xorg-server-xvfb
         if ! command -v miracle-wifid >/dev/null 2>&1; then
             if command -v yay >/dev/null 2>&1; then
                 yay -S --needed --noconfirm miraclecast-git
@@ -21,22 +21,22 @@ install_packages() {
     elif command -v apt-get >/dev/null 2>&1; then
         echo "[*] Detected Debian/Ubuntu-based distro (apt)..."
         sudo apt-get update
-        sudo apt-get install -y scrcpy adb expect iw xdotool wmctrl git build-essential cmake meson ninja-build \
+        sudo apt-get install -y scrcpy adb expect iw xdotool wmctrl xvfb git build-essential cmake meson ninja-build \
             libsystemd-dev libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libreadline-dev libudev-dev
     elif command -v dnf >/dev/null 2>&1; then
         echo "[*] Detected Fedora/RHEL-based distro (dnf)..."
-        sudo dnf install -y scrcpy android-tools expect iw xdotool wmctrl git cmake meson ninja-build \
+        sudo dnf install -y scrcpy android-tools expect iw xdotool wmctrl xorg-x11-server-Xvfb git cmake meson ninja-build \
             systemd-devel glib2-devel gstreamer1-devel gstreamer1-plugins-base-devel readline-devel
     elif command -v zypper >/dev/null 2>&1; then
         echo "[*] Detected openSUSE (zypper)..."
-        sudo zypper install -y scrcpy android-tools expect iw xdotool wmctrl git cmake meson ninja \
+        sudo zypper install -y scrcpy android-tools expect iw xdotool wmctrl xorg-x11-server-Xvfb git cmake meson ninja \
             systemd-devel glib2-devel gstreamer-devel gstreamer-plugins-base-devel readline-devel
     elif command -v xbps-install >/dev/null 2>&1; then
         echo "[*] Detected Void Linux (xbps)..."
-        sudo xbps-install -Sy scrcpy android-tools expect iw xdotool wmctrl
+        sudo xbps-install -Sy scrcpy android-tools expect iw xdotool wmctrl xvfb-run
     elif command -v apk >/dev/null 2>&1; then
         echo "[*] Detected Alpine Linux (apk)..."
-        sudo apk add scrcpy android-tools expect iw xdotool wmctrl
+        sudo apk add scrcpy android-tools expect iw xdotool wmctrl xvfb-run
     else
         echo "[!] Unsupported package manager. Install scrcpy, adb, expect, iw, and miraclecast manually."
     fi

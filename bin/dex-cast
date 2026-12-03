@@ -14,28 +14,13 @@ fi
 
 echo "[*] Using ADB device: $DEVICE"
 
+# Fallback minimizer only if xvfb-run was unavailable and gstplayer opened visibly
 minimize_gstplayer() {
     if command -v xdotool >/dev/null 2>&1; then
         WIN_ID=$(xdotool search --name "gstplayer" 2>/dev/null | head -n1)
         if [ -n "$WIN_ID" ]; then
             xdotool windowminimize "$WIN_ID" 2>/dev/null
             return 0
-        fi
-    fi
-    if command -v wmctrl >/dev/null 2>&1; then
-        if wmctrl -l 2>/dev/null | grep -qi "gstplayer"; then
-            wmctrl -r "gstplayer" -b add,hidden 2>/dev/null
-            return 0
-        fi
-    fi
-    if [ "$XDG_SESSION_TYPE" = "wayland" ]; then
-        if command -v kdotool >/dev/null 2>&1; then
-            WIN_ID=$(kdotool search --name "gstplayer" 2>/dev/null | head -n1)
-            [ -n "$WIN_ID" ] && kdotool windowminimize "$WIN_ID" 2>/dev/null && return 0
-        elif command -v hyprctl >/dev/null 2>&1; then
-            hyprctl dispatch movetoworkspacesilent special:dex,title:gstplayer >/dev/null 2>&1 && return 0
-        elif command -v swaymsg >/dev/null 2>&1; then
-            swaymsg '[title="gstplayer"] move scratchpad' >/dev/null 2>&1 && return 0
         fi
     fi
     return 1
@@ -52,19 +37,12 @@ detect_dex_display() {
     }'
 }
 
-echo "[*] Waiting for Samsung DeX connection..."
+echo "[*] Waiting for Samsung DeX display to activate..."
 DISPLAY_ID=""
 for _ in $(seq 1 45); do
-    WINDOW_FOUND=0
-    if minimize_gstplayer; then
-        WINDOW_FOUND=1
-        echo "[*] DeX Miracast window detected and minimized."
-    fi
-
+    minimize_gstplayer >/dev/null 2>&1 || true
     DISPLAY_ID=$(detect_dex_display)
-    if [ -n "$DISPLAY_ID" ] || [ "$WINDOW_FOUND" -eq 1 ]; then
-        sleep 1
-        [ -z "$DISPLAY_ID" ] && DISPLAY_ID=$(detect_dex_display)
+    if [ -n "$DISPLAY_ID" ]; then
         break
     fi
     sleep 2
