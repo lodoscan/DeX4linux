@@ -4,6 +4,16 @@ echo "==============================================="
 echo "              scrcpy (Secondary Display)         "
 echo "==============================================="
 
+SCRCPY_PID=""
+cleanup() {
+    if [ -n "$SCRCPY_PID" ] && kill -0 "$SCRCPY_PID" 2>/dev/null; then
+        kill "$SCRCPY_PID" 2>/dev/null || true
+        sleep 0.5
+        kill -9 "$SCRCPY_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM HUP
+
 DEVICE=$(adb devices | tail -n +2 | grep -E "device$" | head -n1 | awk '{print $1}')
 
 if [ -z "$DEVICE" ]; then
@@ -27,28 +37,50 @@ minimize_gstplayer() {
 }
 
 detect_dex_display() {
-    scrcpy -s "$DEVICE" --list-displays 2>&1 | awk '/--display-id=/ {
+    local id
+    id=$(scrcpy -s "$DEVICE" --list-displays 2>&1 | awk '/--display-id=/ {
         for (i=1; i<=NF; i++) {
             if ($i ~ /^--display-id=/) {
                 sub(/^--display-id=/, "", $i)
                 if ($i != "0") { print $i; exit }
             }
         }
-    }'
+    }')
+    if [ -z "$id" ]; then
+        id=$(adb -s "$DEVICE" shell dumpsys display 2>/dev/null | grep -oE 'mDisplayId=[1-9][0-9]*' | head -n1 | cut -d= -f2)
+    fi
+    echo "$id"
 }
 
-echo "[*] Waiting for Samsung DeX display to activate..."
+echo "[*] Waiting for Samsung DeX connection (scrcpy will start once DeX connects)..."
 DISPLAY_ID=""
-for _ in $(seq 1 45); do
+MIRACLE_SEEN=0
+
+while true; do
+    if pgrep -x "miracle-wifid" >/dev/null 2>&1; then
+        MIRACLE_SEEN=1
+    elif [ "$MIRACLE_SEEN" -eq 1 ]; then
+        echo "[!] Miracast sink closed before DeX connected. Exiting."
+        exit 0
+    fi
+
+    if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
+        echo "[!] ADB connection lost while waiting for DeX. Exiting."
+        exit 1
+    fi
+
     minimize_gstplayer >/dev/null 2>&1 || true
     DISPLAY_ID=$(detect_dex_display)
+
     if [ -n "$DISPLAY_ID" ]; then
-        break
+        # Brief pause so DeX finishes initializing the virtual display before attaching
+        sleep 1
+        DISPLAY_ID=$(detect_dex_display)
+        [ -n "$DISPLAY_ID" ] && break
     fi
+
     sleep 2
 done
-
-[ -z "$DISPLAY_ID" ] && DISPLAY_ID=2
 
 if scrcpy --help 2>&1 | grep -q -- '--display-id'; then
     DISPLAY_FLAG="--display-id"
@@ -56,5 +88,25 @@ else
     DISPLAY_FLAG="--display"
 fi
 
-echo "[*] Launching scrcpy on display $DISPLAY_ID (DeX)..."
-scrcpy -s "$DEVICE" "${DISPLAY_FLAG}=${DISPLAY_ID}"
+echo "[+] DeX connected! Launching scrcpy on display $DISPLAY_ID..."
+scrcpy -s "$DEVICE" "${DISPLAY_FLAG}=${DISPLAY_ID}" &
+SCRCPY_PID=$!
+
+# Watchdog: close scrcpy immediately if DeX disconnects or ADB drops
+while kill -0 "$SCRCPY_PID" 2>/dev/null; do
+    sleep 2
+    if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
+        echo "[!] ADB connection lost. Closing scrcpy..."
+        cleanup
+        break
+    fi
+
+    ACTIVE_DISPLAY=$(detect_dex_display)
+    if [ -z "$ACTIVE_DISPLAY" ]; then
+        echo "[*] Samsung DeX disconnected. Closing scrcpy..."
+        cleanup
+        break
+    fi
+done
+
+wait "$SCRCPY_PID" 2>/dev/null || true

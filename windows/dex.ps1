@@ -11,7 +11,6 @@ Write-Host "===============================================" -ForegroundColor Cy
 Write-Host "      DeX4linux (Windows 11 Miracast + scrcpy) " -ForegroundColor Cyan
 Write-Host "===============================================" -ForegroundColor Cyan
 
-# Check ADB device first
 $adbDevices = adb devices | Select-String -Pattern "\tdevice$"
 if (-not $adbDevices) {
     Write-Host "[!] No ADB device connected." -ForegroundColor Red
@@ -22,7 +21,6 @@ if (-not $adbDevices) {
 $device = ($adbDevices[0].ToString() -split "\t")[0]
 Write-Host "[*] ADB device ready: $device" -ForegroundColor Green
 
-# Launch Windows 11 native Wireless Display (Miracast receiver)
 Write-Host "[*] Launching Windows Wireless Display receiver..."
 Start-Process "ms-projection:"
 
@@ -30,28 +28,44 @@ Write-Host "---------------------------------------------------------"
 Write-Host "[*] READY! On your Samsung phone:" -ForegroundColor Cyan
 Write-Host "    Open Quick Settings -> tap 'DeX' -> select this PC."
 Write-Host "---------------------------------------------------------"
-Write-Host "[*] Waiting for Samsung DeX secondary display (Display 2)..."
+Write-Host "[*] Waiting for Samsung DeX connection (scrcpy starts once DeX connects)..."
 
-$dexReady =$false
-for ($i = 0; $i -lt 60; $i++) {$displays = adb -s $device shell dumpsys display 2>$null
-    if ($displays -match "Display 2" -or $displays -match "mDisplayId=2") {
-        $dexReady =$true
-        break
+function Get-DexDisplayId {
+    $displays = adb -s $device shell dumpsys display 2>$null
+    $match = [regex]::Match(($displays -join "`n"), 'mDisplayId=([1-9][0-9]*)')
+    if ($match.Success) {
+        return $match.Groups[1].Value
     }
-    Start-Sleep -Seconds 2
+    return $null
 }
 
-if (-not $dexReady) {
-    Write-Host "[!] Timed out waiting for DeX display." -ForegroundColor Red
-    Pause
-    exit 1
+$displayId = $null
+while (-not $displayId) {
+    $state = adb -s $device get-state 2>$null
+    if ($state -ne "device") {
+        Write-Host "[!] ADB connection lost while waiting for DeX." -ForegroundColor Red
+        exit 1
+    }
+    $displayId = Get-DexDisplayId
+    if (-not $displayId) {
+        Start-Sleep -Seconds 2
+    }
 }
 
-# Minimize the Windows Wireless Display / Connect receiver window
 Start-Sleep -Seconds 2
-Get-Process | Where-Object { $_.ProcessName -match "Receiver\vert{}Connect" -and $_.MainWindowHandle -ne 0 } | ForEach-Object {
+Get-Process | Where-Object { $_.ProcessName -match "Receiver|Connect" -and $_.MainWindowHandle -ne 0 } | ForEach-Object {
     [Win32Window]::ShowWindowAsync($_.MainWindowHandle, 6) | Out-Null
 }
 
-Write-Host "[+] DeX detected! Launching scrcpy on Display 2..." -ForegroundColor Green
-scrcpy -s $device --display-id=2
+Write-Host "[+] DeX connected! Launching scrcpy on Display $displayId..." -ForegroundColor Green
+$scrcpyProc = Start-Process -FilePath "scrcpy" -ArgumentList "-s", $device, "--display-id=$displayId" -PassThru
+
+while (-not $scrcpyProc.HasExited) {
+    Start-Sleep -Seconds 2
+    $activeDisplay = Get-DexDisplayId
+    if (-not $activeDisplay) {
+        Write-Host "[*] Samsung DeX disconnected. Closing scrcpy..." -ForegroundColor Yellow
+        Stop-Process -Id $scrcpyProc.Id -Force -ErrorAction SilentlyContinue
+        break
+    }
+}
