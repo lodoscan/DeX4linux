@@ -1,14 +1,13 @@
 #!/bin/bash
 
-echo "==============================================="
-echo "              scrcpy (Secondary Display)         "
-echo "==============================================="
-
 SCRCPY_PID=""
+LOGCAT_PID=""
+
 cleanup() {
+    [ -n "$LOGCAT_PID" ] && kill "$LOGCAT_PID" 2>/dev/null || true
     if [ -n "$SCRCPY_PID" ] && kill -0 "$SCRCPY_PID" 2>/dev/null; then
         kill "$SCRCPY_PID" 2>/dev/null || true
-        sleep 0.5
+        sleep 0.3
         kill -9 "$SCRCPY_PID" 2>/dev/null || true
     fi
 }
@@ -22,91 +21,97 @@ if [ -z "$DEVICE" ]; then
     exit 1
 fi
 
-echo "[*] Using ADB device: $DEVICE"
-
-# Fallback minimizer only if xvfb-run was unavailable and gstplayer opened visibly
-minimize_gstplayer() {
-    if command -v xdotool >/dev/null 2>&1; then
-        WIN_ID=$(xdotool search --name "gstplayer" 2>/dev/null | head -n1)
-        if [ -n "$WIN_ID" ]; then
-            xdotool windowminimize "$WIN_ID" 2>/dev/null
-            return 0
-        fi
-    fi
-    return 1
-}
+echo "[*] ADB device connected: $DEVICE"
 
 detect_dex_display() {
-    local id
-    id=$(scrcpy -s "$DEVICE" --list-displays 2>&1 | awk '/--display-id=/ {
-        for (i=1; i<=NF; i++) {
-            if ($i ~ /^--display-id=/) {
-                sub(/^--display-id=/, "", $i)
-                if ($i != "0") { print $i; exit }
-            }
-        }
-    }')
-    if [ -z "$id" ]; then
-        id=$(adb -s "$DEVICE" shell dumpsys display 2>/dev/null | grep -oE 'mDisplayId=[1-9][0-9]*' | head -n1 | cut -d= -f2)
-    fi
-    echo "$id"
+    adb -s "$DEVICE" shell dumpsys display 2>/dev/null | grep -oE 'mDisplayId=[1-9][0-9]*' | head -n1 | cut -d= -f2
 }
 
-echo "[*] Waiting for Samsung DeX connection (scrcpy will start once DeX connects)..."
-DISPLAY_ID=""
-MIRACLE_SEEN=0
+build_scrcpy_args() {
+    local display_id="$1"
+    local help_out
+    help_out=$(scrcpy --help 2>&1)
+    SCRCPY_ARGS=(-s "$DEVICE")
 
-while true; do
-    if pgrep -x "miracle-wifid" >/dev/null 2>&1; then
-        MIRACLE_SEEN=1
-    elif [ "$MIRACLE_SEEN" -eq 1 ]; then
-        echo "[!] Miracast sink closed before DeX connected. Exiting."
-        exit 0
+    if echo "$help_out" | grep -q -- '--display-id'; then
+        SCRCPY_ARGS+=("--display-id=${display_id}")
+    else
+        SCRCPY_ARGS+=("--display=${display_id}")
     fi
 
-    if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
-        echo "[!] ADB connection lost while waiting for DeX. Exiting."
-        exit 1
+    echo "$help_out" | grep -q -- '--keyboard' && SCRCPY_ARGS+=("--keyboard=uhid")
+    echo "$help_out" | grep -q -- '--mouse' && SCRCPY_ARGS+=("--mouse=uhid")
+
+    if echo "$help_out" | grep -q -- '--video-codec'; then
+        SCRCPY_ARGS+=("--video-codec=h265" "--video-bit-rate=16M")
+    elif echo "$help_out" | grep -q -- '--bit-rate'; then
+        SCRCPY_ARGS+=("--bit-rate=16M")
     fi
 
-    minimize_gstplayer >/dev/null 2>&1 || true
-    DISPLAY_ID=$(detect_dex_display)
+    echo "$help_out" | grep -q -- '--turn-screen-off' && SCRCPY_ARGS+=("--turn-screen-off")
+    echo "$help_out" | grep -q -- '--stay-awake' && SCRCPY_ARGS+=("--stay-awake")
+    echo "$help_out" | grep -q -- '--window-title' && SCRCPY_ARGS+=("--window-title=Samsung DeX")
+}
 
-    if [ -n "$DISPLAY_ID" ]; then
-        # Brief pause so DeX finishes initializing the virtual display before attaching
-        sleep 1
-        DISPLAY_ID=$(detect_dex_display)
-        [ -n "$DISPLAY_ID" ] && break
-    fi
+echo "[*] Waiting for Samsung DeX connection (event-driven)..."
+DISPLAY_ID=$(detect_dex_display)
 
-    sleep 2
-done
-
-if scrcpy --help 2>&1 | grep -q -- '--display-id'; then
-    DISPLAY_FLAG="--display-id"
-else
-    DISPLAY_FLAG="--display"
+if [ -z "$DISPLAY_ID" ]; then
+    adb -s "$DEVICE" logcat -c 2>/dev/null || true
+    while IFS= read -r line; do
+        if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
+            echo "[!] ADB connection lost while waiting for DeX."
+            exit 1
+        fi
+        case "$line" in
+            *"Display added"*|*"mDisplayId="*|*"Presentation"*|*"WifiDisplay"*)
+                DISPLAY_ID=$(detect_dex_display)
+                if [ -n "$DISPLAY_ID" ]; then
+                    sleep 0.5
+                    DISPLAY_ID=$(detect_dex_display)
+                    [ -n "$DISPLAY_ID" ] && break
+                fi
+                ;;
+        esac
+    done < <(
+        (
+            adb -s "$DEVICE" logcat -v tag -s DisplayManagerService:I WifiDisplayController:I 2>/dev/null &
+            LP=$!
+            while kill -0 "$LP" 2>/dev/null; do
+                echo "POLL_TICK"
+                sleep 1.5
+            done
+        )
+    )
 fi
 
-echo "[+] DeX connected! Launching scrcpy on display $DISPLAY_ID..."
-scrcpy -s "$DEVICE" "${DISPLAY_FLAG}=${DISPLAY_ID}" &
+build_scrcpy_args "$DISPLAY_ID"
+echo "[+] DeX active on Display $DISPLAY_ID — launching scrcpy (${SCRCPY_ARGS[*]})..."
+scrcpy "${SCRCPY_ARGS[@]}" &
 SCRCPY_PID=$!
 
-# Watchdog: close scrcpy immediately if DeX disconnects or ADB drops
-while kill -0 "$SCRCPY_PID" 2>/dev/null; do
-    sleep 2
-    if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
-        echo "[!] ADB connection lost. Closing scrcpy..."
-        cleanup
-        break
-    fi
-
-    ACTIVE_DISPLAY=$(detect_dex_display)
-    if [ -z "$ACTIVE_DISPLAY" ]; then
-        echo "[*] Samsung DeX disconnected. Closing scrcpy..."
-        cleanup
-        break
-    fi
-done
+# Event-driven disconnect watchdog: closes scrcpy immediately when DeX drops
+(
+    adb -s "$DEVICE" logcat -c 2>/dev/null || true
+    adb -s "$DEVICE" logcat -v tag -s DisplayManagerService:I WifiDisplayController:I 2>/dev/null &
+    LP=$!
+    while kill -0 "$SCRCPY_PID" 2>/dev/null; do
+        if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
+            echo "[!] ADB connection lost. Closing scrcpy..."
+            kill "$LP" 2>/dev/null || true
+            cleanup
+            exit 0
+        fi
+        if [ -z "$(detect_dex_display)" ]; then
+            echo "[*] Samsung DeX disconnected. Closing scrcpy..."
+            kill "$LP" 2>/dev/null || true
+            cleanup
+            exit 0
+        fi
+        sleep 1
+    done
+    kill "$LP" 2>/dev/null || true
+) &
+LOGCAT_PID=$!
 
 wait "$SCRCPY_PID" 2>/dev/null || true

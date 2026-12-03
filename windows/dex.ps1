@@ -21,49 +21,47 @@ if (-not $adbDevices) {
 $device = ($adbDevices[0].ToString() -split "\t")[0]
 Write-Host "[*] ADB device ready: $device" -ForegroundColor Green
 
-Write-Host "[*] Launching Windows Wireless Display receiver..."
 Start-Process "ms-projection:"
-
-Write-Host "---------------------------------------------------------"
-Write-Host "[*] READY! On your Samsung phone:" -ForegroundColor Cyan
-Write-Host "    Open Quick Settings -> tap 'DeX' -> select this PC."
-Write-Host "---------------------------------------------------------"
-Write-Host "[*] Waiting for Samsung DeX connection (scrcpy starts once DeX connects)..."
+Write-Host "[*] Miracast receiver launched. Enable 'DeX' on your Samsung phone and select this PC." -ForegroundColor Cyan
+Write-Host "[*] Waiting for Samsung DeX connection..."
 
 function Get-DexDisplayId {
     $displays = adb -s $device shell dumpsys display 2>$null
     $match = [regex]::Match(($displays -join "`n"), 'mDisplayId=([1-9][0-9]*)')
-    if ($match.Success) {
-        return $match.Groups[1].Value
-    }
+    if ($match.Success) { return$match.Groups[1].Value }
     return $null
 }
 
-$displayId = $null
+$displayId =$null
 while (-not $displayId) {
-    $state = adb -s $device get-state 2>$null
-    if ($state -ne "device") {
-        Write-Host "[!] ADB connection lost while waiting for DeX." -ForegroundColor Red
+    if ((adb -s $device get-state 2>$null) -ne "device") {
+        Write-Host "[!] ADB connection lost." -ForegroundColor Red
         exit 1
     }
     $displayId = Get-DexDisplayId
-    if (-not $displayId) {
-        Start-Sleep -Seconds 2
-    }
+    if (-not $displayId) { Start-Sleep -Milliseconds 750 }
 }
 
-Start-Sleep -Seconds 2
-Get-Process | Where-Object { $_.ProcessName -match "Receiver|Connect" -and $_.MainWindowHandle -ne 0 } | ForEach-Object {
+Start-Sleep -Milliseconds 800
+Get-Process | Where-Object { $_.ProcessName -match "Receiver\vert{}Connect" -and $_.MainWindowHandle -ne 0 } | ForEach-Object {
     [Win32Window]::ShowWindowAsync($_.MainWindowHandle, 6) | Out-Null
 }
 
+$helpOut = (scrcpy --help 2>&1) -join "`n"
+$argsList = @("-s", $device, "--display-id=$displayId")
+if ($helpOut -match "--keyboard") { $argsList += "--keyboard=uhid" }
+if ($helpOut -match "--mouse") { $argsList += "--mouse=uhid" }
+if ($helpOut -match "--video-codec") { $argsList += @("--video-codec=h265", "--video-bit-rate=16M") }
+if ($helpOut -match "--turn-screen-off") { $argsList += "--turn-screen-off" }
+if ($helpOut -match "--stay-awake") { $argsList += "--stay-awake" }
+if ($helpOut -match "--window-title") { $argsList += "--window-title=Samsung DeX" }
+
 Write-Host "[+] DeX connected! Launching scrcpy on Display $displayId..." -ForegroundColor Green
-$scrcpyProc = Start-Process -FilePath "scrcpy" -ArgumentList "-s", $device, "--display-id=$displayId" -PassThru
+$scrcpyProc = Start-Process -FilePath "scrcpy" -ArgumentList $argsList -PassThru
 
 while (-not $scrcpyProc.HasExited) {
-    Start-Sleep -Seconds 2
-    $activeDisplay = Get-DexDisplayId
-    if (-not $activeDisplay) {
+    Start-Sleep -Seconds 1
+    if (-not (Get-DexDisplayId)) {
         Write-Host "[*] Samsung DeX disconnected. Closing scrcpy..." -ForegroundColor Yellow
         Stop-Process -Id $scrcpyProc.Id -Force -ErrorAction SilentlyContinue
         break

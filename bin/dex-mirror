@@ -2,17 +2,18 @@
 
 if [ "$EUID" -ne 0 ]; then
     exec sudo -E "$0" "$@"
+cd /tmp
 fi
 
 WIFI_IF=$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')
 NM_MANAGED_CHANGED=0
+WIFID_PID=""
 
 stop_network_wifi() {
     if command -v nmcli >/dev/null 2>&1 && [ -n "$WIFI_IF" ] && systemctl is-active --quiet NetworkManager 2>/dev/null; then
-        echo "[*] Releasing Wi-Fi interface ($WIFI_IF) from NetworkManager (keeping Ethernet active)..."
+        echo "[*] Releasing Wi-Fi ($WIFI_IF) from NetworkManager (Ethernet stays active)..."
         nmcli device set "$WIFI_IF" managed no 2>/dev/null && NM_MANAGED_CHANGED=1
     elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager; then
-        echo "[*] Temporarily stopping NetworkManager..."
         systemctl stop NetworkManager
     elif command -v rc-service >/dev/null 2>&1; then
         rc-service NetworkManager stop 2>/dev/null || true
@@ -23,8 +24,9 @@ stop_network_wifi() {
 }
 
 cleanup() {
-    echo -e "\n\n[*] Stopping DeX and restoring Wi-Fi..."
+    echo -e "\n[*] Stopping DeX Miracast sink and restoring Wi-Fi..."
     pkill -9 -f miracle-sinkctl 2>/dev/null || true
+    [ -n "$WIFID_PID" ] && kill -9 "$WIFID_PID" 2>/dev/null || true
     pkill -9 -f miracle-wifid 2>/dev/null || true
     pkill -9 -f gstplayer 2>/dev/null || true
 
@@ -37,41 +39,44 @@ cleanup() {
     elif command -v sv >/dev/null 2>&1; then
         sv up NetworkManager 2>/dev/null || true
     fi
-
-    echo "[*] Wi-Fi restored! Exiting."
-    sleep 2
+    echo "[*] Wi-Fi restored."
 }
 trap cleanup EXIT INT TERM HUP
 
-echo "==============================================="
-echo "    Dex Mirror (Headless Miracast Receiver)    "
-echo "==============================================="
-
 stop_network_wifi
 
-echo "[*] Starting Miraclecast Daemon..."
-miracle-wifid &
-sleep 3
+miracle-wifid >/dev/null 2>&1 &
+WIFID_PID=$!
 
-echo "---------------------------------------------------------"
-echo "[*] READY! Advertising your PC as a Monitor (hidden window)."
-echo "[*] -> Turn on 'DeX' on your phone and select this PC."
-echo "[*] -> Close this window when finished to restore Wi-Fi."
-echo "---------------------------------------------------------"
+# Wait directly for D-Bus registration instead of a fixed sleep
+for _ in $(seq 1 50); do
+    if command -v busctl >/dev/null 2>&1 && busctl list 2>/dev/null | grep -q "org.freedesktop.miracle"; then
+        break
+    elif command -v gdbus >/dev/null 2>&1 && gdbus introspect --system --dest org.freedesktop.miracle.wifi --object-path /org/freedesktop/miracle/wifi >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+
+echo "[*] Miracast sink ready. Enable 'DeX' on your Samsung phone and select this PC."
+
+EXPECT_SCRIPT='
+log_user 0
+spawn miracle-sinkctl --scale 640x360 --uibc
+expect {
+    -re {\[ADD\] Link: ([0-9]+)} {
+        set link_id $expect_out(1,string)
+        send "run $link_id\r"
+    }
+    timeout {
+        send "run 3\r"
+    }
+}
+interact
+'
 
 if command -v xvfb-run >/dev/null 2>&1; then
-    WAYLAND_DISPLAY="" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x720x24" expect -c '
-spawn miracle-sinkctl --scale 1280x720 --uibc
-sleep 1
-send "run 3\r"
-interact
-'
+    WAYLAND_DISPLAY="" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 640x360x24" expect -c "$EXPECT_SCRIPT" >/dev/null 2>&1
 else
-    echo "[!] xvfb-run not found — Miracast window will open visibly."
-    expect -c '
-spawn miracle-sinkctl --scale 1280x720 --uibc
-sleep 1
-send "run 3\r"
-interact
-'
+    expect -c "$EXPECT_SCRIPT" >/dev/null 2>&1
 fi

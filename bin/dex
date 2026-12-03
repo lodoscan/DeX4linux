@@ -1,43 +1,22 @@
 #!/bin/bash
+set -e
 
-find_terminal() {
-    for term in kitty alacritty wezterm konsole gnome-terminal xfce4-terminal terminator tilix foot mate-terminal lxterminal x-terminal-emulator xterm; do
-        if command -v "$term" >/dev/null 2>&1; then
-            echo "$term"
-            return
-        fi
-    done
+MIRROR_PID=""
+cleanup() {
+    if [ -n "$MIRROR_PID" ] && kill -0 "$MIRROR_PID" 2>/dev/null; then
+        sudo kill -INT "$MIRROR_PID" 2>/dev/null || kill -INT "$MIRROR_PID" 2>/dev/null || true
+        wait "$MIRROR_PID" 2>/dev/null || true
+    fi
 }
+trap cleanup EXIT INT TERM HUP
 
-TERMINAL=$(find_terminal)
-
-if [ -z "$TERMINAL" ]; then
-    echo "[!] No supported terminal emulator found."
-    echo "[!] Run 'dex-mirror' and 'dex-cast' manually in two separate terminals."
-    exit 1
+if [ "$EUID" -ne 0 ]; then
+    echo "[*] Authenticating sudo for Wi-Fi Direct Miracast sink..."
+    sudo -v
 fi
 
-echo "[*] Opening DeX Miracast sink in $TERMINAL..."
-
-case "$TERMINAL" in
-    gnome-terminal)
-        gnome-terminal -- bash -c "dex-mirror; exec bash" &
-        ;;
-    konsole)
-        konsole -e bash -c "dex-mirror; exec bash" &
-        ;;
-    xfce4-terminal|terminator|tilix|mate-terminal|lxterminal)
-        "$TERMINAL" -e "bash -c 'dex-mirror; exec bash'" &
-        ;;
-    kitty|alacritty|foot|x-terminal-emulator|xterm)
-        "$TERMINAL" -e bash -c "dex-mirror; exec bash" &
-        ;;
-    wezterm)
-        wezterm start -- bash -c "dex-mirror; exec bash" &
-        ;;
-esac
-
-echo "[*] Waiting for DeX display and ADB connection..."
-echo ""
+echo "[*] Starting headless Miracast sink in background..."
+sudo -E dex-mirror &
+MIRROR_PID=$!
 
 dex-cast
