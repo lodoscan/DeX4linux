@@ -7,20 +7,31 @@ cd /tmp
 
 WIFI_IF=$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')
 NM_MANAGED_CHANGED=0
+NM_STOPPED=0
 WIFID_PID=""
 
 stop_network_wifi() {
-    if command -v nmcli >/dev/null 2>&1 && [ -n "$WIFI_IF" ] && systemctl is-active --quiet NetworkManager 2>/dev/null; then
-        echo "[*] Releasing Wi-Fi ($WIFI_IF) from NetworkManager (Ethernet stays active)..."
-        nmcli device set "$WIFI_IF" managed no 2>/dev/null && NM_MANAGED_CHANGED=1
-    elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager; then
-        systemctl stop NetworkManager
-    elif command -v rc-service >/dev/null 2>&1; then
-        rc-service NetworkManager stop 2>/dev/null || true
-    elif command -v sv >/dev/null 2>&1; then
-        sv down NetworkManager 2>/dev/null || true
+    local has_ethernet=0
+    if command -v nmcli >/dev/null 2>&1 && nmcli -t -f TYPE,STATE device 2>/dev/null | grep -q '^ethernet:connected'; then
+        has_ethernet=1
     fi
-    pkill wpa_supplicant 2>/dev/null || true
+
+    if [ "$has_ethernet" -eq 1 ] && [ -n "$WIFI_IF" ]; then
+        echo "[*] Active Ethernet detected — releasing $WIFI_IF and p2p-dev-$WIFI_IF from NetworkManager..."
+        nmcli device set "$WIFI_IF" managed no 2>/dev/null && NM_MANAGED_CHANGED=1
+        nmcli device set "p2p-dev-$WIFI_IF" managed no 2>/dev/null || true
+    elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager 2>/dev/null; then
+        echo "[*] Temporarily stopping NetworkManager so Wi-Fi Direct can bind $WIFI_IF..."
+        systemctl stop NetworkManager && NM_STOPPED=1
+    elif command -v rc-service >/dev/null 2>&1; then
+        rc-service NetworkManager stop 2>/dev/null && NM_STOPPED=1 || true
+    elif command -v sv >/dev/null 2>&1; then
+        sv down NetworkManager 2>/dev/null && NM_STOPPED=1 || true
+    fi
+
+    systemctl stop wpa_supplicant 2>/dev/null || true
+    pkill -9 wpa_supplicant 2>/dev/null || true
+    [ -n "$WIFI_IF" ] && ip link set "$WIFI_IF" up 2>/dev/null || true
 }
 
 cleanup() {
@@ -30,15 +41,19 @@ cleanup() {
     [ -n "$WIFID_PID" ] && kill -9 "$WIFID_PID" 2>/dev/null || true
     pkill -9 -f miracle-wifid 2>/dev/null || true
     pkill -9 -f gstplayer 2>/dev/null || true
+    pkill -9 wpa_supplicant 2>/dev/null || true
 
     if [ "$NM_MANAGED_CHANGED" -eq 1 ] && [ -n "$WIFI_IF" ]; then
         nmcli device set "$WIFI_IF" managed yes 2>/dev/null || true
-    elif command -v systemctl >/dev/null 2>&1; then
-        systemctl start NetworkManager 2>/dev/null || true
-    elif command -v rc-service >/dev/null 2>&1; then
-        rc-service NetworkManager start 2>/dev/null || true
-    elif command -v sv >/dev/null 2>&1; then
-        sv up NetworkManager 2>/dev/null || true
+        nmcli device set "p2p-dev-$WIFI_IF" managed yes 2>/dev/null || true
+    elif [ "$NM_STOPPED" -eq 1 ] || ! systemctl is-active --quiet NetworkManager 2>/dev/null; then
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl start NetworkManager 2>/dev/null || true
+        elif command -v rc-service >/dev/null 2>&1; then
+            rc-service NetworkManager start 2>/dev/null || true
+        elif command -v sv >/dev/null 2>&1; then
+            sv up NetworkManager 2>/dev/null || true
+        fi
     fi
     echo "[*] Wi-Fi restored."
 }
@@ -50,9 +65,8 @@ miracle-wifid >/tmp/miracle-wifid.log 2>&1 &
 WIFID_PID=$!
 
 for _ in $(seq 1 50); do
-    if command -v busctl >/dev/null 2>&1 && busctl list 2>/dev/null | grep -q "org.freedesktop.miracle"; then
-        break
-    elif command -v gdbus >/dev/null 2>&1 && gdbus introspect --system --dest org.freedesktop.miracle.wifi --object-path /org/freedesktop/miracle/wifi >/dev/null 2>&1; then
+    if busctl list 2>/dev/null | grep -q "org.freedesktop.miracle"; then
+        sleep 1
         break
     fi
     sleep 0.1
@@ -61,12 +75,13 @@ done
 echo "[*] Miracast sink ready. Enable 'DeX' on your Samsung phone and select this PC."
 
 EXPECT_SCRIPT='
-log_user 0
-set timeout 3
+log_user 1
+set timeout 8
 spawn miracle-sinkctl --scale 1280x720 --uibc
 expect {
-    -re {\[ADD\]\s+Link:\s*([0-9]+)} {
+    -re {Link:\s*([0-9]+)} {
         set link_id $expect_out(1,string)
+        sleep 0.5
         send "run $link_id\r"
     }
     timeout {
