@@ -24,6 +24,7 @@ stop_network_wifi() {
 }
 
 cleanup() {
+    trap - EXIT INT TERM HUP
     echo -e "\n[*] Stopping DeX Miracast sink and restoring Wi-Fi..."
     pkill -9 -f miracle-sinkctl 2>/dev/null || true
     [ -n "$WIFID_PID" ] && kill -9 "$WIFID_PID" 2>/dev/null || true

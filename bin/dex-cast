@@ -4,6 +4,7 @@ SCRCPY_PID=""
 LOGCAT_PID=""
 
 cleanup() {
+    trap - EXIT INT TERM HUP
     [ -n "$LOGCAT_PID" ] && kill "$LOGCAT_PID" 2>/dev/null || true
     if [ -n "$SCRCPY_PID" ] && kill -0 "$SCRCPY_PID" 2>/dev/null; then
         kill "$SCRCPY_PID" 2>/dev/null || true
@@ -23,17 +24,33 @@ fi
 
 echo "[*] ADB device connected: $DEVICE"
 
-list_active_displays() {
-    scrcpy -s "$DEVICE" --list-displays 2>&1 | grep -oE -- '--display-id=[0-9]+' | cut -d= -f2
+list_external_displays() {
+    adb -s "$DEVICE" shell dumpsys display 2>/dev/null | awk '
+        /mDisplayId=[1-9][0-9]*/ {
+            s = $0
+            sub(/.*mDisplayId=/, "", s)
+            sub(/[^0-9].*/, "", s)
+            cur_id = s
+            is_internal = 0
+        }
+        /type INTERNAL/ {
+            is_internal = 1
+        }
+        /DisplayDeviceInfo/ {
+            if (cur_id != "" && !is_internal && index($0, "type INTERNAL") == 0) {
+                print cur_id
+                cur_id = ""
+            }
+        }
+    ' | sort -u
 }
 
-BASELINE_DISPLAYS=$(list_active_displays)
+BASELINE_DISPLAYS=$(list_external_displays)
 
 detect_new_dex_display() {
     local current id
-    current=$(list_active_displays)
+    current=$(list_external_displays)
     for id in $current; do
-        [ "$id" = "0" ] && continue
         if ! echo "$BASELINE_DISPLAYS" | grep -qx "$id"; then
             echo "$id"
             return
@@ -80,7 +97,7 @@ while IFS= read -r line; do
         *"Display"*|*"WifiDisplay"*|*"POLL_TICK"*)
             DISPLAY_ID=$(detect_new_dex_display)
             if [ -n "$DISPLAY_ID" ]; then
-                sleep 0.5
+                sleep 0.6
                 DISPLAY_ID=$(detect_new_dex_display)
                 [ -n "$DISPLAY_ID" ] && break
             fi
@@ -92,7 +109,7 @@ done < <(
         LP=$!
         while kill -0 "$LP" 2>/dev/null; do
             echo "POLL_TICK"
-            sleep 1.5
+            sleep 1
         done
     )
 )
@@ -109,7 +126,7 @@ SCRCPY_PID=$!
             cleanup
             exit 0
         fi
-        if ! list_active_displays | grep -qx "$DISPLAY_ID"; then
+        if ! list_external_displays | grep -qx "$DISPLAY_ID"; then
             echo "[*] Samsung DeX disconnected. Closing scrcpy..."
             cleanup
             exit 0
