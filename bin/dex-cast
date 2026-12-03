@@ -4,7 +4,30 @@ echo "==============================================="
 echo "              scrcpy (Secondary Display)         "
 echo "==============================================="
 
+DEVICE=$(adb devices | tail -n +2 | grep -E "device$" | head -n1 | awk '{print $1}')
+
+if [ -z "$DEVICE" ]; then
+    echo "[!] No device found in 'adb devices'."
+    echo "[!] Connect via USB or run 'adb connect <IP>:<PORT>' first."
+    exit 1
+fi
+
+echo "[*] Using ADB device: $DEVICE"
+
 minimize_gstplayer() {
+    if command -v xdotool >/dev/null 2>&1; then
+        WIN_ID=$(xdotool search --name "gstplayer" 2>/dev/null | head -n1)
+        if [ -n "$WIN_ID" ]; then
+            xdotool windowminimize "$WIN_ID" 2>/dev/null
+            return 0
+        fi
+    fi
+    if command -v wmctrl >/dev/null 2>&1; then
+        if wmctrl -l 2>/dev/null | grep -qi "gstplayer"; then
+            wmctrl -r "gstplayer" -b add,hidden 2>/dev/null
+            return 0
+        fi
+    fi
     if [ "$XDG_SESSION_TYPE" = "wayland" ]; then
         if command -v kdotool >/dev/null 2>&1; then
             WIN_ID=$(kdotool search --name "gstplayer" 2>/dev/null | head -n1)
@@ -14,55 +37,40 @@ minimize_gstplayer() {
         elif command -v swaymsg >/dev/null 2>&1; then
             swaymsg '[title="gstplayer"] move scratchpad' >/dev/null 2>&1 && return 0
         fi
-        return 1
-    else
-        if command -v xdotool >/dev/null 2>&1; then
-            WIN_ID=$(xdotool search --name "gstplayer" 2>/dev/null | head -n1)
-            if [ -n "$WIN_ID" ]; then
-                xdotool windowminimize "$WIN_ID" 2>/dev/null
-                return 0
-            fi
-        elif command -v wmctrl >/dev/null 2>&1; then
-            if wmctrl -l | grep -qi "gstplayer"; then
-                wmctrl -r "gstplayer" -b add,hidden 2>/dev/null
-                return 0
-            fi
-        fi
-        return 1
     fi
+    return 1
 }
 
-echo "[*] Watching for the Miracast (gstplayer) window..."
-ATTEMPTS=0
-while true; do
-    if pgrep -f "gstplayer" >/dev/null 2>&1; then
+detect_dex_display() {
+    scrcpy -s "$DEVICE" --list-displays 2>&1 | awk '/--display-id=/ {
+        for (i=1; i<=NF; i++) {
+            if ($i ~ /^--display-id=/) {
+                sub(/^--display-id=/, "", $i)
+                if ($i != "0") { print $i; exit }
+            }
+        }
+    }'
+}
+
+echo "[*] Waiting for Samsung DeX connection..."
+DISPLAY_ID=""
+for _ in $(seq 1 45); do
+    WINDOW_FOUND=0
+    if minimize_gstplayer; then
+        WINDOW_FOUND=1
+        echo "[*] DeX Miracast window detected and minimized."
+    fi
+
+    DISPLAY_ID=$(detect_dex_display)
+    if [ -n "$DISPLAY_ID" ] || [ "$WINDOW_FOUND" -eq 1 ]; then
         sleep 1
-        if minimize_gstplayer; then
-            echo "[*] DeX Miracast window detected and hidden."
-        else
-            echo "[*] DeX Miracast stream active (minimize gstplayer manually if visible)."
-        fi
+        [ -z "$DISPLAY_ID" ] && DISPLAY_ID=$(detect_dex_display)
         break
     fi
     sleep 2
-    ATTEMPTS=$((ATTEMPTS + 1))
-    if [ "$ATTEMPTS" -ge 45 ]; then
-        echo "[!] Timed out waiting for Miracast window. Continuing to ADB check..."
-        break
-    fi
 done
 
-echo ""
-
-DEVICE=$(adb devices | tail -n +2 | grep -E "device$" | head -n1 | awk '{print $1}')
-
-if [ -z "$DEVICE" ]; then
-    echo "[!] No device found in 'adb devices'."
-    echo "[!] Connect via USB or run 'adb connect <IP>:<PORT>' first."
-    exit 1
-fi
-
-echo "[*] Using device: $DEVICE"
+[ -z "$DISPLAY_ID" ] && DISPLAY_ID=2
 
 if scrcpy --help 2>&1 | grep -q -- '--display-id'; then
     DISPLAY_FLAG="--display-id"
@@ -70,6 +78,5 @@ else
     DISPLAY_FLAG="--display"
 fi
 
-DISPLAY_ID=2
 echo "[*] Launching scrcpy on display $DISPLAY_ID (DeX)..."
 scrcpy -s "$DEVICE" "${DISPLAY_FLAG}=${DISPLAY_ID}"
