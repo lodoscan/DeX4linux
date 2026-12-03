@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dex
+Comment=Connect phone DeX display and mirror it with scrcpy
+Exec=konsole -e bash -c "dex; exec bash"
+Icon=/usr/local/share/icons/dex.svg
+Terminal=false
+Categories=Utility;

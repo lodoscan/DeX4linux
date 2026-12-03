@@ -1,0 +1,42 @@
+#!/bin/bash
+
+if [ "$EUID" -ne 0 ]; then
+    exec sudo -E "$0" "$@"
+fi
+
+cleanup() {
+    echo -e "\n\n[*] Stopping Dex and restoring Wi-Fi connections..."
+    pkill -9 -f miracle-sinkctl 2>/dev/null
+    pkill -9 -f miracle-wifid 2>/dev/null
+    systemctl start NetworkManager
+    echo "[*] Wi-Fi restored! Exiting."
+    sleep 2
+}
+trap cleanup EXIT INT TERM HUP
+
+echo "==============================================="
+echo "    Dex Mirror (720p + Native Mouse/Keyboard)   "
+echo "==============================================="
+echo "[*] Temporarily stopping NetworkManager..."
+systemctl stop NetworkManager
+
+pkill wpa_supplicant 2>/dev/null
+
+echo "[*] Starting Miraclecast Daemon..."
+miracle-wifid &
+sleep 3
+
+echo "---------------------------------------------------------"
+echo "[*] READY! Advertising your PC as a Monitor."
+echo "[*] -> Turn on 'DeX' on your phone and select this PC."
+echo "[*] -> The other terminal will detect the connection and"
+echo "[*]    launch scrcpy automatically — no action needed there."
+echo "[*] -> Close this window when finished to restore Wi-Fi."
+echo "---------------------------------------------------------"
+
+expect -c '
+spawn miracle-sinkctl --scale 1280x720 --uibc
+sleep 1
+send "run 3\r"
+interact
+'

@@ -1,0 +1,43 @@
+#!/bin/bash
+
+find_terminal() {
+    for term in gnome-terminal konsole xfce4-terminal terminator xterm; do
+        if command -v "$term" >/dev/null 2>&1; then
+            echo "$term"
+            return
+        fi
+    done
+}
+
+TERMINAL=$(find_terminal)
+
+if [ -z "$TERMINAL" ]; then
+    echo "[!] No supported terminal emulator found (tried gnome-terminal, konsole, xfce4-terminal, terminator, xterm)."
+    echo "[!] Install one of these, or run 'dex-mirror' and 'dex-cast' manually in two separate terminals."
+    exit 1
+fi
+
+echo "[*] Opening DeX connection in a new terminal window..."
+
+case "$TERMINAL" in
+    gnome-terminal)
+        gnome-terminal -- bash -c "dex-mirror; exec bash"
+        ;;
+    konsole)
+        konsole -e bash -c "dex-mirror; exec bash" &
+        ;;
+    xfce4-terminal)
+        xfce4-terminal -e "bash -c 'dex-mirror; exec bash'" &
+        ;;
+    terminator)
+        terminator -e "bash -c 'dex-mirror; exec bash'" &
+        ;;
+    xterm)
+        xterm -e "bash -c 'dex-mirror; exec bash'" &
+        ;;
+esac
+
+echo "[*] Now waiting here for DeX to finish connecting..."
+echo ""
+
+dex-cast

@@ -1,0 +1,51 @@
+#!/bin/bash
+
+echo "==============================================="
+echo "              scrcpy (Secondary Display)         "
+echo "==============================================="
+
+if ! command -v xdotool >/dev/null 2>&1; then
+    echo "[!] xdotool not found — install it (e.g. 'sudo pacman -S xdotool')"
+    echo "    so this can detect the DeX window automatically."
+    read -rp "Press Enter once DeX is connected and showing on this PC: " _
+else
+    echo "[*] Watching for the DeX window (checking every 2 seconds)..."
+    WIN_ID=""
+    while [ -z "$WIN_ID" ]; do
+        WIN_ID=$(xdotool search --name "gstplayer" 2>/dev/null | head -n1)
+        if [ -z "$WIN_ID" ]; then
+            sleep 2
+        fi
+    done
+    echo "[*] DeX window detected — hiding it..."
+    xdotool windowminimize "$WIN_ID" 2>/dev/null
+fi
+
+echo ""
+
+# --- Use whatever device adb already sees (USB or already-connected --------
+# --- wireless) — never prompts for an IP ------------------------------------
+DEVICE=$(adb devices | tail -n +2 | grep -E "device$" | head -n1 | awk '{print $1}')
+
+if [ -z "$DEVICE" ]; then
+    echo "[!] No device found in 'adb devices'."
+    echo "[!] Plug the phone in via USB, or if you're going wireless, run"
+    echo "    'adb connect <ip>:<port>' (and 'adb pair' first if needed)"
+    echo "    yourself before running dex-cast again."
+    exit 1
+fi
+
+echo "[*] Using device: $DEVICE"
+echo ""
+
+if scrcpy --help 2>&1 | grep -q -- '--display-id'; then
+    DISPLAY_FLAG="--display-id"
+else
+    DISPLAY_FLAG="--display"
+fi
+
+# DeX's secondary display is always ID 2 on this setup
+DISPLAY_ID=2
+
+echo "[*] Launching scrcpy on display $DISPLAY_ID (DeX)..."
+scrcpy -s "$DEVICE" "${DISPLAY_FLAG}=${DISPLAY_ID}"
