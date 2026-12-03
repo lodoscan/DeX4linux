@@ -70,8 +70,6 @@ build_scrcpy_args() {
         SCRCPY_ARGS+=("--display=${display_id}")
     fi
 
-    echo "$help_out" | grep -q -- '--keyboard' && SCRCPY_ARGS+=("--keyboard=uhid")
-    echo "$help_out" | grep -q -- '--mouse' && SCRCPY_ARGS+=("--mouse=uhid")
 
     if echo "$help_out" | grep -q -- '--video-codec'; then
         SCRCPY_ARGS+=("--video-codec=h265" "--video-bit-rate=16M")

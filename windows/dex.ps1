@@ -52,8 +52,6 @@ Get-Process | Where-Object { $_.ProcessName -match "Receiver\vert{}Connect" -and
 
 $helpOut = (scrcpy --help 2>&1) -join "`n"
 $argsList = @("-s", $device, "--display-id=$displayId")
-if ($helpOut -match "--keyboard") { $argsList += "--keyboard=uhid" }
-if ($helpOut -match "--mouse") { $argsList += "--mouse=uhid" }
 if ($helpOut -match "--video-codec") { $argsList += @("--video-codec=h265", "--video-bit-rate=16M") }
 if ($helpOut -match "--stay-awake") { $argsList += "--stay-awake" }
 if ($helpOut -match "--window-title") { $argsList += "--window-title=Samsung DeX" }
