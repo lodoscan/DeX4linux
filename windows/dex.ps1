@@ -8,7 +8,7 @@ public class Win32Window {
 "@
 
 Write-Host "===============================================" -ForegroundColor Cyan
-Write-Host "      DeX4linux (Windows 11 Miracast + scrcpy) " -ForegroundColor Cyan
+Write-Host "      OpenDeX (Windows 11 Miracast + scrcpy) " -ForegroundColor Cyan
 Write-Host "===============================================" -ForegroundColor Cyan
 
 $adbDevices = adb devices | Select-String -Pattern "\tdevice$"

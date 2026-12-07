@@ -1,5 +1,5 @@
 Write-Host "===============================================" -ForegroundColor Cyan
-Write-Host "       DeX4linux - Windows 11 Setup            " -ForegroundColor Cyan
+Write-Host "       OpenDeX - Windows 11 Setup            " -ForegroundColor Cyan
 Write-Host "===============================================" -ForegroundColor Cyan
 
 Write-Host "[*] Installing scrcpy (includes ADB) via winget..."

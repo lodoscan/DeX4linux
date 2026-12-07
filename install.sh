@@ -2,7 +2,7 @@
 set -e
 
 echo "==============================================="
-echo "        DeX4linux Universal Installer          "
+echo "        OpenDeX Universal Installer          "
 echo "==============================================="
 
 install_packages() {
@@ -60,16 +60,16 @@ build_miraclecast_if_missing() {
 install_packages
 build_miraclecast_if_missing
 
-echo "[*] Installing DeX4linux scripts and desktop entries..."
+echo "[*] Installing OpenDeX scripts and desktop entries..."
 sudo install -Dm755 bin/dex /usr/local/bin/dex
 sudo install -Dm755 bin/dex-mirror /usr/local/bin/dex-mirror
 sudo install -Dm755 bin/dex-cast /usr/local/bin/dex-cast
 
 if command -v go >/dev/null 2>&1 && [ -f go.mod ]; then
-    echo "[*] Go detected — compiling native dex4linux binary..."
-    go build -ldflags="-s -w" -o dex4linux ./cmd/dex4linux
-    sudo install -Dm755 dex4linux /usr/local/bin/dex4linux
-    rm -f dex4linux
+    echo "[*] Go detected — compiling native opendex binary..."
+    go build -ldflags="-s -w" -o opendex ./cmd/opendex
+    sudo install -Dm755 opendex /usr/local/bin/opendex
+    rm -f opendex
 fi
 
 if [ -f desktop/dex.desktop ]; then
@@ -79,4 +79,4 @@ if [ -f desktop/dex.svg ]; then
     sudo install -Dm644 desktop/dex.svg /usr/local/share/icons/dex.svg
 fi
 
-echo "[+] Installation complete! Run 'dex' (or 'dex4linux' if built with Go)."
+echo "[+] Installation complete! Run 'dex' (or 'opendex' if built with Go)."

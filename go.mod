@@ -1,3 +1,3 @@
-module github.com/lodoscan/DeX4linux
+module github.com/lodoscan/OpenDeX
 
 go 1.21

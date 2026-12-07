@@ -1,5 +1,5 @@
-BINARY := dex4linux
-PKG := ./cmd/dex4linux
+BINARY := opendex
+PKG := ./cmd/opendex
 LDFLAGS := -s -w
 
 .PHONY: all linux windows install clean

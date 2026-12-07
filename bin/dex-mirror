@@ -156,7 +156,7 @@ trap cleanup EXIT INT TERM HUP
 
 stop_network_wifi
 
-# Watchdog: trigger cleanup automatically if dex4linux removes session file or dies
+# Watchdog: trigger cleanup automatically if opendex removes session file or dies
 MAIN_PID=$$
 if [ -n "$SESSION_FILE" ] || [ -n "$PARENT_PID" ]; then
     (

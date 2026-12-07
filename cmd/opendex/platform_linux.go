@@ -23,7 +23,7 @@ func startMiracastSink(ctx context.Context) (func(), error) {
 		}
 	}
 
-	sinkDir, err := os.MkdirTemp("", "dex4linux-sink-*")
+	sinkDir, err := os.MkdirTemp("", "opendex-sink-*")
 	if err != nil {
 		return nil, fmt.Errorf("create sink temp dir: %w", err)
 	}
