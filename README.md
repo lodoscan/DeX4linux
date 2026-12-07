@@ -14,6 +14,8 @@ Download the latest binaries (`opendex-linux-amd64`, `opendex.exe`, and `SHA256S
 
 ---
 
+> **Prerequisite — USB Debugging:** Enable **Developer options → USB debugging** on your Samsung phone and accept the computer authorization prompt so `adb` and `scrcpy` can detect the DeX display.
+
 ## Linux Installation (All Distros: Arch, Ubuntu/Debian, Fedora, openSUSE, Void, Alpine)
 
 ### Automatic Install
