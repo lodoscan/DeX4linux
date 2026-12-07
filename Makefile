@@ -1,16 +1,21 @@
-.PHONY: build build-windows install clean
+BINARY := dex4linux
+PKG := ./cmd/dex4linux
+LDFLAGS := -s -w
 
-build:
-	go build -ldflags="-s -w" -o dex4linux ./cmd/dex4linux
+.PHONY: all linux windows install clean
 
-build-windows:
-	GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o windows/dex4linux.exe ./cmd/dex4linux
+all: linux windows
 
-install: build
-	sudo install -Dm755 dex4linux /usr/local/bin/dex4linux
-	sudo install -Dm755 bin/dex /usr/local/bin/dex
-	sudo install -Dm755 bin/dex-mirror /usr/local/bin/dex-mirror
-	sudo install -Dm755 bin/dex-cast /usr/local/bin/dex-cast
+linux:
+	mkdir -p dist
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o dist/$(BINARY)-linux-amd64 $(PKG)
+
+windows:
+	mkdir -p windows
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o windows/$(BINARY).exe $(PKG)
+
+install: linux
+	sudo install -Dm755 dist/$(BINARY)-linux-amd64 /usr/local/bin/$(BINARY)
 
 clean:
-	rm -f dex4linux windows/dex4linux.exe
+	rm -rf dist windows/$(BINARY).exe
