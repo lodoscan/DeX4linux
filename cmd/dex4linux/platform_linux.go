@@ -23,8 +23,14 @@ func startMiracastSink(ctx context.Context) (func(), error) {
 		}
 	}
 
+	sinkDir, err := os.MkdirTemp("", "dex4linux-sink-*")
+	if err != nil {
+		return nil, fmt.Errorf("create sink temp dir: %w", err)
+	}
+
 	sessionFile := fmt.Sprintf("/tmp/dex-mirror-session-%d", os.Getpid())
 	if err := os.WriteFile(sessionFile, []byte("active\n"), 0644); err != nil {
+		_ = os.RemoveAll(sinkDir)
 		return nil, fmt.Errorf("create sink session file: %w", err)
 	}
 
@@ -36,11 +42,13 @@ func startMiracastSink(ctx context.Context) (func(), error) {
 		sudoArgs := append([]string{"-n", "-E", "dex-mirror"}, args...)
 		cmd = exec.Command("sudo", sudoArgs...)
 	}
+	cmd.Dir = sinkDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
 		_ = os.Remove(sessionFile)
+		_ = os.RemoveAll(sinkDir)
 		return nil, err
 	}
 
@@ -54,10 +62,10 @@ func startMiracastSink(ctx context.Context) (func(), error) {
 		_ = os.Remove(sessionFile)
 		select {
 		case <-done:
-			return
 		case <-time.After(15 * time.Second):
 			fmt.Println("[!] Timed out waiting for dex-mirror cleanup.")
 		}
+		_ = os.RemoveAll(sinkDir)
 	}
 	return cleanup, nil
 }
