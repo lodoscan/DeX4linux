@@ -76,7 +76,7 @@ if [ -f desktop/dex.desktop ]; then
     sudo install -Dm644 desktop/dex.desktop /usr/share/applications/dex.desktop
 fi
 if [ -f desktop/dex.svg ]; then
-    sudo install -Dm644 desktop/dex.svg /usr/local/share/icons/dex.svg
+    sudo install -Dm644 desktop/dex.svg /usr/local/share/icons/opendex.svg
 fi
 
 echo "[+] Installation complete! Run 'dex' (or 'opendex' if built with Go)."
