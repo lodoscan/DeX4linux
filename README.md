@@ -1,6 +1,12 @@
 # DeX4linux
 
-Cross-platform **Samsung DeX** launcher for **Linux (all distributions)** and **Windows 11**. It triggers Samsung DeX mode via Miracast, hides the laggy Miracast video window, and renders the DeX desktop (`--display-id=2`) over `scrcpy` with full keyboard and mouse support.
+Cross-platform **Samsung DeX** launcher for **Linux (all distributions)** and **Windows 11**. It triggers Samsung DeX mode via Miracast, hides the laggy Miracast video window, and renders the DeX desktop over `scrcpy` with full keyboard and mouse support.
+
+---
+
+## Prebuilt Downloads
+
+Download the latest binaries (`dex4linux-linux-amd64`, `dex4linux.exe`, and `SHA256SUMS.txt`) from the [GitHub Releases page](https://github.com/lodoscan/DeX4linux/releases/latest).
 
 ---
 
@@ -8,16 +14,25 @@ Cross-platform **Samsung DeX** launcher for **Linux (all distributions)** and **
 
 ### Automatic Install
 ```bash
-git clone [https://github.com/lodoscan/DeX4linux.git](https://github.com/lodoscan/DeX4linux.git)
+git clone https://github.com/lodoscan/DeX4linux.git
 cd DeX4linux
 chmod +x install.sh
 ./install.sh
 ```
 *Supports both **X11** (`xdotool`/`wmctrl`) and **Wayland** (`kdotool`/`hyprctl`/`swaymsg`), plus `systemd`, `OpenRC`, and `runit`.*
 
+### Build from Source
+Requires Go (`go.mod` version):
+```bash
+make linux        # builds dist/dex4linux-linux-amd64
+make install      # installs to /usr/local/bin/dex4linux
+make windows      # cross-compiles windows/dex4linux.exe
+make all          # builds both Linux and Windows binaries
+```
+
 ### Usage on Linux
 1. Connect your Samsung phone via USB or Wireless ADB (`adb devices`).
-2. Run `dex` in terminal or launch **Dex** from your application menu.
+2. Run `dex4linux` (or `dex`) in terminal, or launch **Dex** from your application menu.
 3. On your Samsung phone, open Quick Settings → tap **DeX** → select your PC.
 
 ---
@@ -27,18 +42,19 @@ chmod +x install.sh
 Windows 11 includes a built-in Miracast receiver (*Wireless Display*), so no third-party Miracast daemon is needed.
 
 ### 1. Setup (One-Time)
-Open **PowerShell as Administrator** inside the `windows\` folder and run:
+Install `scrcpy` (which includes `adb`) and enable **Wireless Display**:
 ```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-.\install.ps1
+winget install Genymobile.scrcpy
 ```
-*(Or manually install `scrcpy` via `winget install Genymobile.scrcpy` and enable **Settings → System → Optional features → Wireless Display**).*
+Then enable **Settings → System → Optional features → View features → Wireless Display** *(or run `windows\install.ps1` as Administrator)*.
 
 ### 2. Usage on Windows 11
-1. Connect your Samsung phone via USB or Wireless ADB (`adb connect <IP>:<PORT>`).
-2. Double-click `windows\dex.bat`.
-3. On your Samsung phone, open Quick Settings → tap **DeX** → select your PC.
-4. Once DeX activates, `dex.ps1` minimizes the Windows Wireless Display window and opens `scrcpy` on Display 2.
+1. Download `dex4linux.exe` from [Releases](https://github.com/lodoscan/DeX4linux/releases/latest) (or run `make windows`).
+2. Place `dex4linux.exe` in a folder on your `PATH` or alongside `scrcpy.exe` and `adb.exe`.
+3. Connect your Samsung phone via USB or Wireless ADB (`adb connect <IP>:<PORT>`).
+4. Run `.\dex4linux.exe` in PowerShell or Command Prompt.
+5. On your Samsung phone, open Quick Settings → tap **DeX** → select your PC.
+6. Once DeX activates, `dex4linux.exe` minimizes the Windows Wireless Display window and opens `scrcpy`.
 
 ---
 
@@ -67,4 +83,4 @@ Para usar **DeX4linux** sin cables, el teléfono debe conectarse por **Miracast*
    ```
 
 ### Paso 3: Iniciar DeX inalámbrico
-Ejecuta `dex` (Linux) o `windows\dex.bat` (Windows 11) y activa **DeX** desde los ajustes rápidos de tu teléfono.
+Ejecuta `dex4linux` (Linux) o `dex4linux.exe` (Windows 11) y activa **DeX** desde los ajustes rápidos de tu teléfono.
