@@ -15,10 +15,8 @@ cleanup() {
 trap cleanup EXIT INT TERM HUP
 
 DEVICE=$(adb devices | tail -n +2 | grep -E "device$" | head -n1 | awk '{print $1}')
-
 if [ -z "$DEVICE" ]; then
     echo "[!] No device found in 'adb devices'."
-    echo "[!] Connect via USB or run 'adb connect <IP>:<PORT>' first."
     exit 1
 fi
 
@@ -26,31 +24,29 @@ echo "[*] ADB device connected: $DEVICE"
 
 list_external_displays() {
     adb -s "$DEVICE" shell dumpsys display 2>/dev/null | awk '
-        /mDisplayId=[1-9][0-9]*/ {
-            s = $0
-            sub(/.*mDisplayId=/, "", s)
-            sub(/[^0-9].*/, "", s)
-            cur_id = s
+        /mDisplayId=[0-9]+/ {
+            s = $0; sub(/.*mDisplayId=/, "", s); sub(/[^0-9].*/, "", s); cur_id = s
         }
         /DisplayInfo\{/ {
             id = cur_id
-            if (match($0, /displayId [1-9][0-9]*/)) {
-                id = substr($0, RSTART + 10, RLENGTH - 10)
+            if (match($0, /displayId [0-9]+/)) { id = substr($0, RSTART + 10, RLENGTH - 10) }
+            if (id != "" && id != "0") {
+                if (index($0, "type INTERNAL") == 0 && index($0, "state OFF") == 0 && index($0, "\"scrcpy\"") == 0) {
+                    active[id] = 1
+                } else {
+                    delete active[id]
+                }
             }
-            if (id != "" && id != "0" && index($0, "type INTERNAL") == 0 && index($0, "state OFF") == 0) {
-                print id
-            }
-            cur_id = ""
         }
-    ' | sort -u
+        END { for (id in active) print id }
+    ' | sort -rn -u
 }
 
 BASELINE_DISPLAYS=$(list_external_displays)
 
 detect_new_dex_display() {
-    local current id
-    current=$(list_external_displays)
-    for id in $current; do
+    local id
+    for id in $(list_external_displays); do
         if ! echo "$BASELINE_DISPLAYS" | grep -qx "$id"; then
             echo "$id"
             return
@@ -70,12 +66,16 @@ build_scrcpy_args() {
         SCRCPY_ARGS+=("--display=${display_id}")
     fi
 
-
-    if echo "$help_out" | grep -q -- '--video-codec'; then
-    elif echo "$help_out" | grep -q -- '--bit-rate'; then
+    echo "$help_out" | grep -q -- '--mouse' && SCRCPY_ARGS+=("--mouse=sdk")
+    echo "$help_out" | grep -q -- '--mouse-bind' && SCRCPY_ARGS+=("--mouse-bind=++++:bhsn")
+    echo "$help_out" | grep -q -- '--keyboard' && SCRCPY_ARGS+=("--keyboard=sdk")
+    echo "$help_out" | grep -q -- '--video-bit-rate' && SCRCPY_ARGS+=("--video-bit-rate=16M")
+    echo "$help_out" | grep -q -- '--max-fps' && SCRCPY_ARGS+=("--max-fps=60")
+    if echo "$help_out" | grep -q -- '--keep-active'; then
+        SCRCPY_ARGS+=("--keep-active")
+    elif echo "$help_out" | grep -q -- '--stay-awake'; then
+        SCRCPY_ARGS+=("--stay-awake")
     fi
-
-    echo "$help_out" | grep -q -- '--stay-awake' && SCRCPY_ARGS+=("--stay-awake")
     echo "$help_out" | grep -q -- '--window-title' && SCRCPY_ARGS+=("--window-title=Samsung DeX")
 }
 
@@ -92,7 +92,7 @@ while IFS= read -r line; do
         *"Display"*|*"WifiDisplay"*|*"POLL_TICK"*)
             DISPLAY_ID=$(detect_new_dex_display)
             if [ -n "$DISPLAY_ID" ]; then
-                sleep 1.5
+                sleep 1.2
                 DISPLAY_ID=$(detect_new_dex_display)
                 [ -n "$DISPLAY_ID" ] && break
             fi
@@ -111,17 +111,18 @@ done < <(
 
 build_scrcpy_args "$DISPLAY_ID"
 echo "[+] DeX active on Display $DISPLAY_ID — launching scrcpy (${SCRCPY_ARGS[*]})..."
-LIBVA_DRIVER_NAME=none scrcpy "${SCRCPY_ARGS[@]}" &
+scrcpy "${SCRCPY_ARGS[@]}" &
 SCRCPY_PID=$!
 
 (
+    sleep 0.4
+    adb -s "$DEVICE" shell input -d "$DISPLAY_ID" keyevent 224 >/dev/null 2>&1 || true
+    adb -s "$DEVICE" shell input -d "$DISPLAY_ID" tap 10 10 >/dev/null 2>&1 || true
+) &
+
+(
     while kill -0 "$SCRCPY_PID" 2>/dev/null; do
-        if ! adb -s "$DEVICE" get-state >/dev/null 2>&1; then
-            echo "[!] ADB connection lost. Closing scrcpy..."
-            cleanup
-            exit 0
-        fi
-        if ! list_external_displays | grep -qx "$DISPLAY_ID"; then
+        if ! adb -s "$DEVICE" get-state >/dev/null 2>&1 || ! list_external_displays | grep -qx "$DISPLAY_ID"; then
             echo "[*] Samsung DeX disconnected. Closing scrcpy..."
             cleanup
             exit 0
