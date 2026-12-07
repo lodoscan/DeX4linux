@@ -305,8 +305,8 @@ func buildScrcpyArgs(serial, displayID string, extra []string) []string {
 
 // nudgeDisplay wakes SurfaceFlinger on an idle Android 15 DeX display so frame #1 emits immediately.
 func nudgeDisplay(serial, displayID string) {
-	_, _ = adbShell(serial, fmt.Sprintf("input -d %s keyevent 224", displayID))
-	_, _ = adbShell(serial, fmt.Sprintf("input -d %s tap 10 10", displayID))
+	cmd := fmt.Sprintf("input -d %s keyevent 224; input -d %s mouse tap 10 10 2>/dev/null || input -d %s tap 10 10", displayID, displayID, displayID)
+	_, _ = adbShell(serial, cmd)
 }
 
 func runScrcpyAttempt(
@@ -323,7 +323,13 @@ func runScrcpyAttempt(
 	defer attemptCancel()
 
 	pr, pw := io.Pipe()
-	scrcpyCmd := exec.CommandContext(attemptCtx, "scrcpy", args...)
+	var scrcpyCmd *exec.Cmd
+	if stdbufPath, err := exec.LookPath("stdbuf"); err == nil {
+		stdbufArgs := append([]string{"-oL", "-eL", "scrcpy"}, args...)
+		scrcpyCmd = exec.CommandContext(attemptCtx, stdbufPath, stdbufArgs...)
+	} else {
+		scrcpyCmd = exec.CommandContext(attemptCtx, "scrcpy", args...)
+	}
 	scrcpyCmd.Stdout = pw
 	scrcpyCmd.Stderr = pw
 
@@ -340,21 +346,24 @@ func runScrcpyAttempt(
 		frameOnce.Do(func() { close(gotFrame) })
 	}
 
+	scanDone := make(chan struct{})
 	go func() {
+		defer close(scanDone)
+		defer pr.Close()
 		scanner := bufio.NewScanner(pr)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 		for scanner.Scan() {
 			line := scanner.Text()
 			fmt.Println(line)
-			if strings.Contains(line, "INFO: Texture") {
+			if strings.Contains(line, "INFO:") && strings.Contains(strings.ToLower(line), "texture") {
 				markFrame()
 			}
 		}
 	}()
 
-	// Trigger initial frame redraw on static Android 15 virtual displays without OTG/UHID
+	// Trigger initial frame redraw on static Android 15 virtual displays after scrcpy-server attaches
 	go func() {
-		for _, delay := range []time.Duration{350 * time.Millisecond, 750 * time.Millisecond} {
+		for _, delay := range []time.Duration{1200 * time.Millisecond, 1500 * time.Millisecond, 2000 * time.Millisecond} {
 			select {
 			case <-gotFrame:
 				return
@@ -370,11 +379,25 @@ func runScrcpyAttempt(
 	go func() {
 		err := scrcpyCmd.Wait()
 		_ = pw.Close()
-		_ = pr.Close()
+		<-scanDone
 		scrcpyDone <- err
 	}()
 
-	frameTimeout := time.NewTimer(4500 * time.Millisecond)
+	stopScrcpy := func() {
+		if scrcpyCmd.Process != nil {
+			_ = scrcpyCmd.Process.Signal(syscall.SIGTERM)
+		}
+		select {
+		case <-scrcpyDone:
+		case <-time.After(1 * time.Second):
+			if scrcpyCmd.Process != nil {
+				_ = scrcpyCmd.Process.Kill()
+			}
+			<-scrcpyDone
+		}
+	}
+
+	frameTimeout := time.NewTimer(8 * time.Second)
 	defer frameTimeout.Stop()
 
 	ticker := time.NewTicker(1 * time.Second)
@@ -395,8 +418,7 @@ func runScrcpyAttempt(
 	for {
 		select {
 		case <-ctx.Done():
-			_ = scrcpyCmd.Process.Kill()
-			<-scrcpyDone
+			stopScrcpy()
 			return attemptCancelled
 
 		case err := <-scrcpyDone:
@@ -416,25 +438,22 @@ func runScrcpyAttempt(
 			select {
 			case <-gotFrame:
 			default:
-				fmt.Printf("[!] No video frame received on Display %s after 4.5s — trying next candidate...\n", att.mirrorID)
-				_ = scrcpyCmd.Process.Kill()
-				<-scrcpyDone
+				fmt.Printf("[!] No video frame received on Display %s after 8s — trying next candidate...\n", att.mirrorID)
+				stopScrcpy()
 				return attemptNoFrame
 			}
 
 		case <-events:
 			if checkDexDropped() {
 				fmt.Println("[*] Samsung DeX disconnected. Closing scrcpy...")
-				_ = scrcpyCmd.Process.Kill()
-				<-scrcpyDone
+				stopScrcpy()
 				return attemptDexDropped
 			}
 
 		case <-ticker.C:
 			if checkDexDropped() {
 				fmt.Println("[*] Samsung DeX disconnected. Closing scrcpy...")
-				_ = scrcpyCmd.Process.Kill()
-				<-scrcpyDone
+				stopScrcpy()
 				return attemptDexDropped
 			}
 		}
