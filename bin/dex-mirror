@@ -5,15 +5,45 @@ if [ "$EUID" -ne 0 ]; then
 fi
 cd /tmp
 
-WIFI_IF=$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')
+SESSION_FILE=""
+PARENT_PID=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --session-file) SESSION_FILE="$2"; shift 2 ;;
+        --parent-pid) PARENT_PID="$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+
+WIFI_IF=$(iw dev 2>/dev/null | awk '$1=="Interface" && $2 !~ /^p2p-/{print $2; exit}')
+if [ -z "$WIFI_IF" ] && command -v nmcli >/dev/null 2>&1; then
+    WIFI_IF=$(nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}')
+fi
+
 NM_MANAGED_CHANGED=0
 NM_STOPPED=0
+WPA_WAS_ACTIVE=0
+IWD_WAS_ACTIVE=0
+PREV_WIFI_CONN=""
 WIFID_PID=""
+SINK_PID=""
+WATCHDOG_PID=""
+CLEANED_UP=0
 
 stop_network_wifi() {
     local has_ethernet=0
-    if command -v nmcli >/dev/null 2>&1 && nmcli -t -f TYPE,STATE device 2>/dev/null | grep -q '^ethernet:connected'; then
-        has_ethernet=1
+    if command -v nmcli >/dev/null 2>&1; then
+        if nmcli -t -f TYPE,STATE device 2>/dev/null | grep -q '^ethernet:connected'; then
+            has_ethernet=1
+        fi
+        if [ -n "$WIFI_IF" ]; then
+            PREV_WIFI_CONN=$(nmcli -t -f NAME,TYPE,DEVICE con show --active 2>/dev/null | awk -F: -v dev="$WIFI_IF" '$2=="802-11-wireless" && $3==dev {print $1; exit}')
+        fi
+    fi
+
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl is-active --quiet wpa_supplicant 2>/dev/null && WPA_WAS_ACTIVE=1
+        systemctl is-active --quiet iwd 2>/dev/null && IWD_WAS_ACTIVE=1
     fi
 
     if [ "$has_ethernet" -eq 1 ] && [ -n "$WIFI_IF" ]; then
@@ -29,24 +59,68 @@ stop_network_wifi() {
         sv down NetworkManager 2>/dev/null && NM_STOPPED=1 || true
     fi
 
+    if [ "$IWD_WAS_ACTIVE" -eq 1 ]; then
+        systemctl stop iwd 2>/dev/null || true
+    fi
     systemctl stop wpa_supplicant 2>/dev/null || true
-    pkill -9 wpa_supplicant 2>/dev/null || true
+    pkill -TERM -x wpa_supplicant 2>/dev/null || true
+    sleep 0.3
+    pkill -9 -x wpa_supplicant 2>/dev/null || true
     [ -n "$WIFI_IF" ] && ip link set "$WIFI_IF" up 2>/dev/null || true
 }
 
 cleanup() {
-    trap - EXIT INT TERM HUP
-    echo -e "\n[*] Stopping DeX Miracast sink and restoring Wi-Fi..."
-    pkill -9 -f miracle-sinkctl 2>/dev/null || true
-    [ -n "$WIFID_PID" ] && kill -9 "$WIFID_PID" 2>/dev/null || true
-    pkill -9 -f miracle-wifid 2>/dev/null || true
-    pkill -9 -f gstplayer 2>/dev/null || true
-    pkill -9 wpa_supplicant 2>/dev/null || true
+    [ "$CLEANED_UP" -eq 1 ] && return
+    CLEANED_UP=1
+    trap - EXIT; trap '' INT TERM HUP
 
-    if [ "$NM_MANAGED_CHANGED" -eq 1 ] && [ -n "$WIFI_IF" ]; then
-        nmcli device set "$WIFI_IF" managed yes 2>/dev/null || true
-        nmcli device set "p2p-dev-$WIFI_IF" managed yes 2>/dev/null || true
-    elif [ "$NM_STOPPED" -eq 1 ] || ! systemctl is-active --quiet NetworkManager 2>/dev/null; then
+    echo -e "\n[*] Stopping DeX Miracast sink and restoring Wi-Fi..."
+    [ -n "$WATCHDOG_PID" ] && kill "$WATCHDOG_PID" 2>/dev/null || true
+
+    if [ -n "$SINK_PID" ]; then
+        pkill -TERM -P "$SINK_PID" 2>/dev/null || true
+        kill -TERM "$SINK_PID" 2>/dev/null || true
+    fi
+    pkill -9 -f miracle-sinkctl 2>/dev/null || true
+    pkill -9 -f gstplayer 2>/dev/null || true
+
+    # Let miracle-wifid tear down P2P cleanly before forcing SIGKILL
+    [ -n "$WIFID_PID" ] && kill -TERM "$WIFID_PID" 2>/dev/null || true
+    pkill -TERM -x miracle-wifid 2>/dev/null || true
+    for _ in $(seq 1 20); do
+        pgrep -x miracle-wifid >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    [ -n "$WIFID_PID" ] && kill -9 "$WIFID_PID" 2>/dev/null || true
+    pkill -9 -x miracle-wifid 2>/dev/null || true
+
+    # Stop any wpa_supplicant instance spawned by miracle-wifid
+    pkill -TERM -x wpa_supplicant 2>/dev/null || true
+    sleep 0.2
+    pkill -9 -x wpa_supplicant 2>/dev/null || true
+
+    # Remove stale P2P virtual interfaces and reset Wi-Fi adapter state
+    for p2p_if in $(iw dev 2>/dev/null | awk '$1=="Interface" && $2 ~ /^p2p-/{print $2}'); do
+        iw dev "$p2p_if" del 2>/dev/null || true
+    done
+    rfkill unblock wifi 2>/dev/null || true
+    if [ -n "$WIFI_IF" ]; then
+        ip link set "$WIFI_IF" down 2>/dev/null || true
+        sleep 0.3
+        ip link set "$WIFI_IF" up 2>/dev/null || true
+    fi
+
+    # Restart Wi-Fi backend service
+    if command -v systemctl >/dev/null 2>&1; then
+        if [ "$IWD_WAS_ACTIVE" -eq 1 ]; then
+            systemctl restart iwd 2>/dev/null || true
+        elif [ "$WPA_WAS_ACTIVE" -eq 1 ] || systemctl list-unit-files wpa_supplicant.service >/dev/null 2>&1; then
+            systemctl restart wpa_supplicant 2>/dev/null || true
+        fi
+    fi
+
+    # Restore NetworkManager and reconnect Wi-Fi
+    if [ "$NM_STOPPED" -eq 1 ] || (command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet NetworkManager 2>/dev/null); then
         if command -v systemctl >/dev/null 2>&1; then
             systemctl start NetworkManager 2>/dev/null || true
         elif command -v rc-service >/dev/null 2>&1; then
@@ -55,11 +129,50 @@ cleanup() {
             sv up NetworkManager 2>/dev/null || true
         fi
     fi
+
+    if command -v nmcli >/dev/null 2>&1; then
+        for _ in $(seq 1 30); do
+            nmcli -t -f RUNNING general 2>/dev/null | grep -qi "running" && break
+            sleep 0.2
+        done
+        nmcli radio wifi on 2>/dev/null || true
+        if [ -n "$WIFI_IF" ]; then
+            nmcli device set "$WIFI_IF" managed yes 2>/dev/null || true
+            nmcli device set "p2p-dev-$WIFI_IF" managed yes 2>/dev/null || true
+            sleep 1
+            if [ -n "$PREV_WIFI_CONN" ]; then
+                nmcli connection up "$PREV_WIFI_CONN" >/dev/null 2>&1 || nmcli device connect "$WIFI_IF" >/dev/null 2>&1 || true
+            else
+                nmcli device connect "$WIFI_IF" >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+
+    [ -n "$SESSION_FILE" ] && rm -f "$SESSION_FILE" 2>/dev/null || true
     echo "[*] Wi-Fi restored."
+    exit 0
 }
 trap cleanup EXIT INT TERM HUP
 
 stop_network_wifi
+
+# Watchdog: trigger cleanup automatically if dex4linux removes session file or dies
+MAIN_PID=$$
+if [ -n "$SESSION_FILE" ] || [ -n "$PARENT_PID" ]; then
+    (
+        while true; do
+            if [ -n "$SESSION_FILE" ] && [ ! -e "$SESSION_FILE" ]; then
+                break
+            fi
+            if [ -n "$PARENT_PID" ] && ! kill -0 "$PARENT_PID" 2>/dev/null; then
+                break
+            fi
+            sleep 0.3
+        done
+        kill -TERM "$MAIN_PID" 2>/dev/null || true
+    ) &
+    WATCHDOG_PID=$!
+fi
 
 miracle-wifid >/tmp/miracle-wifid.log 2>&1 &
 WIFID_PID=$!
@@ -92,8 +205,11 @@ set timeout -1
 expect eof
 '
 
+# Background so bash interrupts `wait` immediately on SIGINT/SIGTERM
 if command -v xvfb-run >/dev/null 2>&1; then
-    WAYLAND_DISPLAY="" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x720x24" expect -c "$EXPECT_SCRIPT" >/tmp/dex-mirror.log 2>&1
+    WAYLAND_DISPLAY="" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x720x24" expect -c "$EXPECT_SCRIPT" >/tmp/dex-mirror.log 2>&1 &
 else
-    expect -c "$EXPECT_SCRIPT" >/tmp/dex-mirror.log 2>&1
+    expect -c "$EXPECT_SCRIPT" >/tmp/dex-mirror.log 2>&1 &
 fi
+SINK_PID=$!
+wait "$SINK_PID" 2>/dev/null || true

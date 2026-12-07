@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"time"
 )
 
 func startMiracastSink(ctx context.Context) (func(), error) {
@@ -21,10 +23,24 @@ func startMiracastSink(ctx context.Context) (func(), error) {
 		}
 	}
 
-	cmd := exec.Command("sudo", "-E", "dex-mirror")
+	sessionFile := fmt.Sprintf("/tmp/dex-mirror-session-%d", os.Getpid())
+	if err := os.WriteFile(sessionFile, []byte("active\n"), 0644); err != nil {
+		return nil, fmt.Errorf("create sink session file: %w", err)
+	}
+
+	args := []string{"--session-file", sessionFile, "--parent-pid", strconv.Itoa(os.Getpid())}
+	var cmd *exec.Cmd
+	if os.Geteuid() == 0 {
+		cmd = exec.Command("dex-mirror", args...)
+	} else {
+		sudoArgs := append([]string{"-n", "-E", "dex-mirror"}, args...)
+		cmd = exec.Command("sudo", sudoArgs...)
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+
 	if err := cmd.Start(); err != nil {
+		_ = os.Remove(sessionFile)
 		return nil, err
 	}
 
@@ -35,14 +51,12 @@ func startMiracastSink(ctx context.Context) (func(), error) {
 	}()
 
 	cleanup := func() {
+		_ = os.Remove(sessionFile)
 		select {
 		case <-done:
 			return
-		default:
-		}
-		if cmd.Process != nil {
-			_ = exec.Command("sudo", "kill", "-INT", fmt.Sprintf("%d", cmd.Process.Pid)).Run()
-			<-done
+		case <-time.After(15 * time.Second):
+			fmt.Println("[!] Timed out waiting for dex-mirror cleanup.")
 		}
 	}
 	return cleanup, nil
