@@ -1,5 +1,9 @@
 # OpenDeX
 
+[![Latest Release](https://img.shields.io/github/v/release/lodoscan/OpenDeX?style=flat-square)](https://github.com/lodoscan/OpenDeX/releases/latest)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/lodoscan/OpenDeX/release.yml?style=flat-square&label=build)](https://github.com/lodoscan/OpenDeX/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/github/license/lodoscan/OpenDeX?style=flat-square)](LICENSE)
+
 Cross-platform **Samsung DeX** launcher for **Linux (all distributions)** and **Windows 11**. It triggers Samsung DeX mode via Miracast, hides the laggy Miracast video window, and renders the DeX desktop over `scrcpy` with full keyboard and mouse support.
 
 ---
@@ -84,3 +88,7 @@ Para usar **OpenDeX** sin cables, el teléfono debe conectarse por **Miracast** 
 
 ### Paso 3: Iniciar DeX inalámbrico
 Ejecuta `opendex` (Linux) o `opendex.exe` (Windows 11) y activa **DeX** desde los ajustes rápidos de tu teléfono.
+
+## License
+
+Distributed under the MIT License. See [LICENSE](LICENSE) for details.
